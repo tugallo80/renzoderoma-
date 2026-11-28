@@ -25,6 +25,7 @@ async function atender(almacen, b, quien) {
             return { status: 200, cuerpo: await (accion === "archivar" ? A.archivar : A.desarchivar)(almacen, b, q) };
         }
         if (accion === "cambiar_estado") return { status: 200, cuerpo: await E.cambiarEstado(almacen, b, C.limpiarQuien(quien, "app")) };
+        if (accion === "cambiar_monto_cierre") return { status: 200, cuerpo: await E.cambiarMontoCierre(almacen, b, C.limpiarQuien(quien, "app")) };
         return { status: 400, cuerpo: { error: "Acción desconocida." } };
     } catch (e) {
         if (e.status) return { status: e.status, cuerpo: { error: e.message } };
