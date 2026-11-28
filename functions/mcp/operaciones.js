@@ -98,6 +98,22 @@ module.exports = function crear({ falla, acotar }) {
         },
         {
             def: {
+                name: "cambiar_monto_cierre",
+                title: "Cambiar el monto de cierre de un proyecto",
+                description: "Fija el monto de venta CERRADO con el cliente (reemplaza al presupuesto en las finanzas del proyecto; los extras del cliente se suman aparte), con historial antes → después, como el panel del proyecto. quitar: true vuelve al presupuesto. PEDÍ EL SÍ DEL DUEÑO ANTES, diciéndole el monto actual y el nuevo.",
+                inputSchema: { type: "object", properties: {
+                    cid: { type: "string" }, pid: { type: "string" }, monto: { type: "number", minimum: 0.01 }, quitar: { type: "boolean" },
+                    motivo: { type: "string", maxLength: 300 }, idempotencia: IDEM, registrado_por: REGISTRADO_POR,
+                }, required: ["cid", "pid", "idempotencia", "registrado_por"] },
+                annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+            },
+            async correr(almacen, uid, e) {
+                const { registrado_por, ...args } = e;
+                return proy(almacen, uid, "cambiar_monto_cierre", args, quienDe(uid, registrado_por));
+            },
+        },
+        {
+            def: {
                 name: "listar_licitaciones",
                 title: "Listar licitaciones",
                 description: "Licitaciones (mano de obra, gráficos, supervisión) de un proyecto {cid, pid}, o de todos los proyectos buscando por trabajador {texto}. Por cada una: trabajador, estado, contrato (precio final si está aprobada; si no, el propuesto), extras, pagado y saldo. Usalo antes de modificar_licitacion para tener cid, pid y lid.",

@@ -123,4 +123,19 @@ await prueba('cambiar_estado: valida la etapa, deja historial antes → después
     assert.equal((await P.atender(alm, { accion: 'cambiar_estado', cid: 'cliA', pid: 'noExiste', estado: 'cerrado', idempotencia: 'est-0003' }, yo)).status, 404);
 });
 
-console.log(`\n${ok}/5 pruebas OK`);
+await prueba('cambiar_monto_cierre: fija, reintento no repite, quitar vuelve al presupuesto, historial', async () => {
+    const alm = crearAlmacenMemoria(datos(), P.RUTAS);
+    const yo = { uid: 'kay', rol: 'dueño', via: 'whatsapp' };
+    const r = await P.atender(alm, { accion: 'cambiar_monto_cierre', cid: 'cliA', pid: 'proyA', monto: 78000, motivo: 'facturas 65 y 66', idempotencia: 'mc-0001' }, yo);
+    assert.equal(r.status, 200, JSON.stringify(r.cuerpo)); assert.equal(r.cuerpo.monto_cierre, 78000); assert.equal(r.cuerpo.antes, null);
+    assert.equal(alm.datos.proyectos.cliA.proyA.monto_cierre, 78000);
+    assert.equal((await F.calcular(alm, 'cliA', 'proyA')).venta.final, 78200, 'cierre + extra aprobado del cliente');
+    await P.atender(alm, { accion: 'cambiar_monto_cierre', cid: 'cliA', pid: 'proyA', monto: 78000, idempotencia: 'mc-0001' }, yo);
+    const h = Object.values(alm.datos.proyectos.cliA.proyA.historial_operaciones || {}).filter((x) => x.op === 'cambiar_monto_cierre');
+    assert.equal(h.length, 1, 'el reintento no duplica');
+    assert.equal((await P.atender(alm, { accion: 'cambiar_monto_cierre', cid: 'cliA', pid: 'proyA', monto: 0, idempotencia: 'mc-0002' }, yo)).status, 400);
+    const q = await P.atender(alm, { accion: 'cambiar_monto_cierre', cid: 'cliA', pid: 'proyA', quitar: true, idempotencia: 'mc-0003' }, yo);
+    assert.equal(q.status, 200); assert.equal(alm.datos.proyectos.cliA.proyA.monto_cierre ?? null, null);
+});
+
+console.log(`\n${ok}/6 pruebas OK`);

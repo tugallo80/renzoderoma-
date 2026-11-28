@@ -127,4 +127,6 @@ idempotentes. **Antes de cada cambio, decile al dueño qué vas a hacer y esper�
 - **`cambiar_estado_proyecto`** `{cid, pid, estado, motivo?, idempotencia, registrado_por}` → cambia la etapa (requerimiento,
   cotizacion, propuesta_enviada, negociando, contrato_firmado, planificacion, produccion, entregado, cerrado, cancelado) con
   historial antes → después. Con el sí del dueño.
+- **`cambiar_monto_cierre`** `{cid, pid, monto | quitar: true, motivo?, idempotencia, registrado_por}` → fija el monto de venta
+  cerrado con el cliente (reemplaza al presupuesto en las finanzas; los extras del cliente se suman aparte), con historial. Con el sí del dueño.
 
