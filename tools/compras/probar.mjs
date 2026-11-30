@@ -201,6 +201,28 @@ prueba('actualizar precios de la base desde la cotización de un proveedor: solo
     assert.equal(D.materiales['MDF 18MM'].p, 330, 'los rechazados no escriben nada');
 });
 
+prueba('muchas fotos juntas: lote con su foto e idempotencia cada una, factura repetida no se duplica, el resto sigue', async () => {
+    const alm = base();
+    const fac = (nro, monto) => ({ nit: '3782391012', razon_social: 'JOSE SANTOS LOPEZ', nro, fecha: '2026-11-29', monto });
+    const r = ok(await C.atender(alm, { accion: 'registrar_lote', cid: 'cliA', pid: 'proyA', compras: [
+        { idempotencia: 'wamid-0001', factura: fac('90', 2030), total: 2030, foto: { datos_base64: JPG } },
+        { idempotencia: 'wamid-0002', factura: fac('91', 150), total: 150, foto: { datos_base64: JPG } },
+        { idempotencia: 'wamid-0003', factura: fac('090', 2030), total: 2030 },   // la misma 90 en otra foto
+        { idempotencia: 'wamid-0004', total: 0 },                                  // ilegible
+    ] }, { ...DUENO, via: 'whatsapp' }));
+    assert.equal(r.registradas, 2); assert.equal(r.con_error, 2);
+    assert.match(r.resultados[2].error, /ya está registrada/); assert.equal(r.resultados[2].status, 409);
+    const compras = Object.values(alm.datos.compras || {}).filter((c) => c && c.fecha);
+    assert.equal(compras.length, 2); assert.ok(compras.every((c) => c.comprobante && c.comprobante.url || c.factura.nro === '91'));
+    assert.equal(alm.datos.proyectos.cliA.proyA.gasto_total, 100 + 2030 + 150);
+    // reintento del mismo mensaje: devuelve la misma compra (no es "repetida" de otra foto)
+    const re = ok(await reg(alm, { idempotencia: 'wamid-0001', factura: fac('90', 2030), total: 2030, cid: 'cliA', pid: 'proyA' }));
+    assert.equal(re.repetida, true);
+    // anulada → se puede volver a cargar
+    ok(await C.atender(alm, { accion: 'anular', id: r.resultados[1].id, motivo: 'mal cargada' }, DUENO));
+    ok(await reg(alm, { idempotencia: 'wamid-0005', factura: fac('91', 150), total: 150, cid: 'cliA', pid: 'proyA' }));
+});
+
 let n = 0;
 for (const [nombre, fn] of pruebas) {
     try { await fn(); n++; console.log('ok  ', nombre); }
