@@ -39,6 +39,23 @@ prueba('crear: pendiente, con cliente existente o nombre nuevo, título de la de
     await mal(al, null, /Acción desconocida/);
 });
 
+prueba('pedido que llega a Kay (WhatsApp, plataforma o Gmail): origen guardado, el mismo mensaje o archivo no se carga dos veces', async () => {
+    const al = nuevo();
+    const origen = { canal: 'gmail', ref: 'msg-18c2f0a1', remitente: 'Leonardo <leo@agencia.demo>', asunto: 'Stand para feria' };
+    const a = await ok(al, { accion: 'crear', cliente: { cid: 'cliDemo' }, descripcion: 'Stand para feria (correo)', origen });
+    assert.deepEqual(al.datos.requerimientos[a.id].origen, origen);
+    const b = await ok(al, { accion: 'crear', cliente: { cid: 'cliDemo' }, descripcion: 'otra vez', origen });
+    assert.equal(b.id, a.id); assert.equal(b.repetido, true);
+    const c = await ok(al, { accion: 'crear', descripcion: 'por WhatsApp', origen: { canal: 'whatsapp', ref: 'msg-18c2f0a1' } });
+    assert.notEqual(c.id, a.id, 'mismo ref en otro canal es otro pedido');
+    await mal(al, { accion: 'crear', origen: { canal: 'fax', ref: 'x' } }, /Canal inválido/);
+    const pdf = b64(Buffer.from('%PDF-1.4 demo'));
+    const x = await ok(al, { accion: 'adjuntar', id: a.id, tipo: 'pdf', nombre: 'brief.pdf', datos: pdf, ref: 'adj-001' });
+    const y = await ok(al, { accion: 'adjuntar', id: a.id, tipo: 'pdf', nombre: 'brief.pdf', datos: pdf, ref: 'adj-001' });
+    assert.equal(y.adj, x.adj); assert.equal(y.repetido, true);
+    assert.equal(Object.keys(al.datos.requerimientos[a.id].adjuntos).length, 1);
+});
+
 prueba('editar: cambia descripción y cliente; no edita descartados ni ids raros', async () => {
     const al = nuevo();
     const { id } = await ok(al, { accion: 'crear', descripcion: 'uno' });

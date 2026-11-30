@@ -6,10 +6,13 @@
  *   /.well-known/oauth-authorization-server       metadatos del servidor OAuth (RFC 8414)
  *   /oauth/register | authorize | token | revoke  OAuth 2.1 (CIMD o registro dinámico, PKCE S256, refresh rotativo)
  * El login es con la cuenta de la app (Firebase Auth) y solo pasa la lista blanca /acceso/hub/{uid}.
+ * Además, un token de SERVICIO (functions/mcp/servicio.js, secreto RUBIK_MCP_TOKEN) para la oficina de agentes: solo
+ * herramientas de cotización y requerimientos, y solo el cliente STRATIVA.
  * No usa ninguna API paga: las cotizaciones las hace Claude con la suscripción del dueño.
  */
 const crypto = require("crypto");
 const OA = require("./oauth");
+const SV = require("./servicio");
 const P = require("./pantalla");
 const H = require("./herramientas");
 const { crearAlmacen, ARCHIVOS_AGENTE } = require("../agente/almacen");
@@ -57,6 +60,7 @@ function dependencias(admin, esHub) {
         ahora: () => Date.now(),
         esHub,
         verificarIdToken: (t) => admin.auth().verifyIdToken(t, true),
+        secretoServicio: SV.crearLector(),
         traerJson: async (url) => {
             const ctl = new AbortController();
             const timer = setTimeout(() => ctl.abort(), 5000);
@@ -85,11 +89,12 @@ function sdk() {
     return SDK;
 }
 
-function crearServidorMcp(almacen, uid) {
+function crearServidorMcp(almacen, uid, servicio) {
     const { Server, tipos } = sdk();
+    const T = servicio ? SV.acotarHerramientas(H, servicio) : H;
     const s = new Server({ name: "rubik", title: "Rubik Bolivia", version: "1.0.0" }, { capabilities: { tools: {} }, instructions: INSTRUCCIONES });
-    s.setRequestHandler(tipos.ListToolsRequestSchema, async () => ({ tools: H.definiciones() }));
-    s.setRequestHandler(tipos.CallToolRequestSchema, async (req) => H.llamar(almacen, uid, req.params.name, req.params.arguments || {}));
+    s.setRequestHandler(tipos.ListToolsRequestSchema, async () => ({ tools: T.definiciones() }));
+    s.setRequestHandler(tipos.CallToolRequestSchema, async (req) => T.llamar(almacen, uid, req.params.name, req.params.arguments || {}));
     return s;
 }
 
@@ -99,14 +104,16 @@ async function atenderMcp(dep, req, res) {
     if (origen && !/^https:\/\/(claude\.ai|claude\.com|rubikbolivia\.com)$/.test(origen) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origen)) {
         return res.status(403).json({ error: "Origen no permitido" });
     }
-    const acceso = await OA.verificarAcceso(dep, CFG, req.headers.authorization);
+    const servicio = await SV.verificar(dep, req.headers.authorization);
+    const acceso = servicio ? { uid: servicio.uid, client_id: `servicio:${servicio.nombre}`, scopes: [], vence: dep.ahora() + 3600e3 }
+        : await OA.verificarAcceso(dep, CFG, req.headers.authorization);
     if (!acceso) {
         res.set("WWW-Authenticate", OA.wwwAuthenticate(CFG, req.headers.authorization ? "invalid_token" : null));
         return res.status(401).json({ error: "invalid_token", error_description: "Hace falta iniciar sesión en Rubik." });
     }
     if (req.method !== "POST") { res.set("Allow", "POST"); return res.status(405).json({ error: "Este servidor no abre streams GET: usá POST." }); }
     const { Transporte } = sdk();
-    const servidor = crearServidorMcp(dep.almacen, acceso.uid);
+    const servidor = crearServidorMcp(dep.almacen, acceso.uid, servicio);
     const transporte = new Transporte({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => { transporte.close().catch(() => {}); servidor.close().catch(() => {}); });
     await servidor.connect(transporte);

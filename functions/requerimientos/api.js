@@ -16,6 +16,8 @@
  *   archivo   {id, adj, anotada?, vista?} o {id, render} → {meta, datos(base64)}
  *   descartar {id} · reabrir {id}
  * cliente: {cid} de un cliente existente o {nombre} de uno que todavía no está en la app (lo crea Claude al asignar).
+ * crear acepta origen {canal: whatsapp|plataforma|gmail|app, ref, remitente?, asunto?} (Kay): con ref, el mismo mensaje o
+ * correo devuelve el requerimiento ya creado ({repetido: true}); adjuntar acepta ref (id del archivo en su canal), igual.
  */
 const { encolar } = require("../pdf");
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -25,7 +27,17 @@ const ESTADOS = ["pendiente", "asignado", "cotizado", "descartado"];
 /** Carpetas de Storage de esta Function (para crearAlmacen). */
 const ARCHIVOS = [/^requerimientos\/[^/]+\/[^/]+\/[^/]+$/];
 /** Nodos de la base que toca esta Function. */
-const RUTAS = [/^requerimientos(\/|$)/, /^clientes\/[^/]+\/nombre$/, /^pdf_cola(\/|$)/];
+const RUTAS = [/^requerimientos(\/|$)/, /^requerimientos_origen\/[A-Za-z0-9]+$/, /^clientes\/[^/]+\/nombre$/, /^pdf_cola(\/|$)/];
+const CANALES = ["whatsapp", "plataforma", "gmail", "app"];
+/** De dónde vino (Kay): canal, id del mensaje o correo (ref), quién lo mandó y asunto. Con ref, el mismo pedido no se carga dos veces. */
+function limpiarOrigen(o) {
+    if (o == null) return null;
+    if (typeof o !== "object" || Array.isArray(o)) falla("Origen inválido.");
+    const canal = CANALES.includes(o.canal) ? o.canal : falla(`Canal inválido: ${CANALES.join(", ")}.`);
+    const ref = limpiarTexto(o.ref, 200) || null;
+    return { canal, ref, remitente: limpiarTexto(o.remitente, 160) || null, asunto: limpiarTexto(o.asunto, 200) || null };
+}
+const claveOrigen = (o) => require("crypto").createHash("sha256").update(`${o.canal}|${o.ref}`).digest("hex").slice(0, 40);
 
 class ErrorPedido extends Error { constructor(msg, status) { super(msg); this.status = status || 400; } }
 const falla = (m, s) => { throw new ErrorPedido(m, s); };
@@ -92,9 +104,21 @@ function titulo(desc, cliente) {
 async function crear(almacen, b, uid) {
     const cliente = await limpiarCliente(almacen, b.cliente);
     const descripcion = limpiarTexto(b.descripcion, 20000);
-    const id = almacen.nuevaClave();
+    const origen = limpiarOrigen(b.origen);
+    let id = almacen.nuevaClave();
     const ahora = almacen.ahora();
-    await almacen.escribir(`requerimientos/${id}`, { estado: "pendiente", cliente, descripcion, titulo: titulo(descripcion, cliente), creado: ahora, actualizado: ahora, por: uid });
+    if (origen && origen.ref) {
+        // el mismo mensaje o correo (reintento, o Kay lo vuelve a ver) devuelve el requerimiento que ya se creó
+        const nuevo = id;
+        const t = await almacen.transaccion(`requerimientos_origen/${claveOrigen(origen)}`, (v) => (v ? undefined : { id: nuevo, creado: ahora }));
+        if (!t.ok) {
+            const previo = t.valor && t.valor.id;
+            if (previo && (await almacen.leer(`requerimientos/${previo}/estado`))) return { ok: true, id: previo, repetido: true };
+            id = previo || id;   // se reservó y se cortó antes de grabar: se completa con el mismo id
+        }
+    }
+    await almacen.escribir(`requerimientos/${id}`, { estado: "pendiente", cliente, descripcion, titulo: titulo(descripcion, cliente), creado: ahora, actualizado: ahora, por: uid,
+        ...(origen ? { origen } : {}) });
     return { ok: true, id };
 }
 
@@ -110,10 +134,16 @@ async function editar(almacen, b) {
 
 async function adjuntar(almacen, b) {
     const r = await leerReq(almacen, b.id, true);
+    // ref = id del archivo en su canal (media de WhatsApp, adjunto de Gmail): el mismo no se sube dos veces
+    const ref = limpiarTexto(b.ref, 200) || null;
+    if (ref) {
+        const ya = Object.entries(r.adjuntos || {}).find(([, a]) => a && a.ref === ref);
+        if (ya) return { ok: true, adj: ya[0], meta: ya[1], repetido: true };
+    }
     if (Object.keys(r.adjuntos || {}).length >= MAX_ADJUNTOS) falla(`Máximo ${MAX_ADJUNTOS} adjuntos por requerimiento.`);
     const adj = almacen.nuevaClave();
     const base = `requerimientos/${b.id}/${adj}`;
-    const meta = { nombre: limpiarTexto(b.nombre, 200) || "archivo", fecha: almacen.ahora() };
+    const meta = { nombre: limpiarTexto(b.nombre, 200) || "archivo", fecha: almacen.ahora(), ...(ref ? { ref } : {}) };
     const subidos = [];
     const subir = async (ruta, buf, mime) => { await almacen.subirArchivo(ruta, buf, mime); subidos.push(ruta); };
     try {
