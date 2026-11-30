@@ -358,6 +358,7 @@ async function requerimientosPendientes() {
         .map((k) => {
             const r = todos[k];
             return {
+                id: k,
                 titulo: r.titulo || null,
                 cliente: (r.cliente && (r.cliente.nombre || r.cliente.empresa)) || null,
                 descripcion: String(r.descripcion || "").slice(0, 300) || null,
@@ -450,7 +451,10 @@ const ACCIONES = {
     },
     requerimiento: {
         soloLectura: false,
-        descripcion: "Crea, edita o adjunta (pdf/imagen) un requerimiento, con la API de la app { accion, ... }.",
+        descripcion: "Crea, edita o adjunta (pdf/imagen) un requerimiento, con la API de la app { accion, ... }. "
+            + "crear { cliente?: {cid} | {nombre}, descripcion, origen?: {canal: whatsapp|plataforma|gmail, ref (id del mensaje o del correo), remitente?, asunto?} } → { id, repetido? } "
+            + "(con origen.ref, el mismo mensaje/correo no crea otro: devuelve el que ya está). "
+            + "adjuntar { id, tipo: pdf|imagen, nombre, datos (base64), ref? (id del archivo: media de WhatsApp o adjunto de Gmail; no se sube dos veces) }.",
         ejecutar: requerimiento,
     },
     cotizar_requerimiento: {

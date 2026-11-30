@@ -44,6 +44,11 @@ detalle, cantidad, unidad y precio, y foto del recibo). Vence a los 30 días y s
 2026-11-21: **gastos de funcionamiento del taller**: `registrar_compra` acepta `categoria` (alquiler, mantenimiento, herramientas,
 servicios, otros; sin cid/pid) y hay `gastos_funcionamiento { mes? }` (lectura). `balance_mensual` separa compras de proyectos,
 funcionamiento y sin clasificar. Detalle en `docs/sesiones/07-compras.md`.
+2026-12-01: **pedidos que llegan a Kay → requerimientos** — `requerimiento {accion: crear}` acepta
+`origen {canal: whatsapp|plataforma|gmail, ref, remitente?, asunto?}`: con `ref` (id del mensaje de WhatsApp o del correo) el
+mismo pedido no se crea dos veces (`repetido: true`, devuelve el mismo id). `adjuntar` acepta `ref` (id del media de WhatsApp o
+del adjunto de Gmail): el mismo archivo no se sube dos veces. `requerimientos_pendientes` ahora devuelve el `id`. Cliente
+STRATIVA: `{cid: "-OwsVUU9wnT_iVM5jQ9S"}` (pedidos de Leonardo o Sergio). El correo se lee en el lado de Kay (solo lectura).
 2026-11-30: **varias facturas de compra de una vez** — `registrar_compras` (lote de hasta 10, cada una con su foto e idempotencia) y
 `registrar_compra` ya no duplica una factura que ya está cargada (mismo proveedor y número, o mismo CUF, y no anulada): responde 409
 "ya está registrada". Del lado de Kay: cada foto de WhatsApp es un mensaje aparte con su id; se lee cada una por separado (una

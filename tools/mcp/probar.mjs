@@ -935,6 +935,44 @@ prueba('crear_licitacion y cambiar_estado_proyecto por el conector (proveedor bu
 
 // ------------------------------------------------------------------ correr
 let bien = 0;
+prueba('token de servicio (oficina): formato, secreto, solo 15 herramientas y solo el cliente STRATIVA', async () => {
+    const SV = require('../../functions/mcp/servicio.js');
+    const ent = crearEntorno();
+    const STR = '-OwsVUU9wnT_iVM5jQ9S';
+    Object.assign(ent.almacen.datos.clientes, { [STR]: { nombre: 'STRATIVA', rubro: 'agencia' } });
+    ent.almacen.datos.proyectos[STR] = { pS: { nombre: 'Demo oficina', estado: 'cotizacion' } };
+    ent.almacen.datos.requerimientos = { rS: { estado: 'pendiente', titulo: 'Stand Strativa', cliente: { cid: STR, nombre: 'STRATIVA' }, creado: 1, actualizado: 2 },
+        rN: { estado: 'pendiente', titulo: 'Leonardo pidió', cliente: { nombre: 'Strativa SRL' }, creado: 1, actualizado: 3 },
+        rO: { estado: 'pendiente', titulo: 'De otro', cliente: { cid: 'cliDemo', nombre: 'Cliente Demo' }, creado: 1, actualizado: 4 } };
+    const token = 'rbk_svc_' + crypto.randomBytes(32).toString('base64url');
+    let secreto = token, leidas = 0, reloj = 0;
+    ent.dep.secretoServicio = SV.crearLector(async () => { leidas++; return secreto; }, () => reloj);
+    assert.equal(await SV.verificar(ent.dep, undefined), null);
+    assert.equal(await SV.verificar(ent.dep, `Bearer ${token}x`), null, 'otro token');
+    assert.equal(await SV.verificar(ent.dep, `Bearer ${'a'.repeat(43)}`), null, 'sin prefijo: es OAuth');
+    const svc = await SV.verificar(ent.dep, `Bearer ${token}`);
+    assert.equal(svc.uid, 'servicio:oficina');
+    await SV.verificar(ent.dep, `Bearer ${token}`); assert.equal(leidas, 1, 'caché de 60 s');
+    secreto = null; reloj += 61000;   // revocado (versión deshabilitada)
+    assert.equal(await SV.verificar(ent.dep, `Bearer ${token}`), null, 'revocado en ≤ 1 min');
+    const T = SV.acotarHerramientas(H, svc);
+    const nombres = T.definiciones().map((d) => d.name).sort();
+    assert.deepEqual(nombres, [...SV.SERVICIOS.oficina.herramientas].sort(), 'las 15 y ninguna más');
+    const ll = async (n, e) => { const r = await T.llamar(ent.almacen, svc.uid, n, e); return { error: !!r.isError, json: (() => { try { return JSON.parse(r.content[0].text); } catch (x) { return r.content[0].text; } })() }; };
+    assert.deepEqual((await ll('listar_clientes', {})).json.clientes, [{ cid: STR, nombre: 'STRATIVA' }]);
+    assert.ok((await ll('crear_cliente', { nombre: 'x' })).error);
+    assert.ok((await ll('cambiar_estado_proyecto', { cid: STR, pid: 'pS', estado: 'cerrado' })).error);
+    assert.ok((await ll('listar_proyectos', { cid: 'cliDemo' })).error, 'otro cliente');
+    assert.ok((await ll('ver_borrador', { cid: 'cliDemo', pid: 'proyDemo', conv: 'principal' })).error);
+    const lp = await ll('listar_proyectos', { cid: STR });
+    assert.equal(lp.error, false, JSON.stringify(lp.json));
+    const lr = await ll('listar_requerimientos', {});
+    assert.deepEqual(lr.json.requerimientos.map((r) => r.id).sort(), ['rN', 'rS'], 'el de otro cliente no aparece');
+    assert.ok((await ll('leer_requerimiento', { id: 'rO', sin_imagenes: true })).error);
+    assert.equal((await ll('leer_requerimiento', { id: 'rS', sin_imagenes: true })).error, false);
+    assert.ok((await ll('asignar_requerimiento', { id: 'rO', cid: STR, pid: 'pS', conv: 'c', confirmacion: 'dueño:x' })).error);
+});
+
 for (const [n, fn] of pruebas) {
     try { await fn(); bien++; console.log('ok  ', n); }
     catch (e) { console.log('FALLA', n, '\n', e); process.exitCode = 1; }

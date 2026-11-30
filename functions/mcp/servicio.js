@@ -1,0 +1,112 @@
+/**
+ * Token de SERVICIO del conector MCP (sin login): para la oficina de agentes (tugallo80/oficina-rubik, función `pedido`),
+ * que llama al conector desde la API de Anthropic. Limitado a las herramientas de cotización y requerimientos, y SOLO al
+ * cliente STRATIVA. Docs: docs/integracion-oficina.md.
+ *
+ * Formato: `Authorization: Bearer rbk_svc_<43 caracteres base64url>`. El valor vive SOLO en Secret Manager de
+ * rubik-bolivia, secreto `RUBIK_MCP_TOKEN` (versión `latest`); nunca en el repo ni en la base. Se lee en cada instancia con
+ * un caché de 60 s, así que:
+ *   revocar = `gcloud secrets versions disable latest --secret=RUBIK_MCP_TOKEN --project=rubik-bolivia` (en ≤ 1 min)
+ *   rotar   = agregar una versión nueva (la vieja deja de valer en ≤ 1 min).
+ * Si el secreto no existe o no se puede leer, el token de servicio no vale (el login normal sigue igual).
+ */
+const crypto = require("crypto");
+
+const PREFIJO = "rbk_svc_";
+const FORMATO = /^Bearer (rbk_svc_[A-Za-z0-9_-]{32,128})$/;
+const SECRETO = { proyecto: "rubik-bolivia", nombre: "RUBIK_MCP_TOKEN" };
+const CACHE_MS = 60 * 1000;
+
+const SERVICIOS = {
+    oficina: {
+        uid: "servicio:oficina",
+        herramientas: [
+            "listar_clientes", "listar_proyectos", "crear_proyecto", "abrir_cotizacion", "registrar_mensaje_del_dueno",
+            "registrar_lectura_de_archivo", "buscar_base", "medicion_3d", "armar_borrador", "ver_borrador",
+            "aplicar_al_presupuesto", "nueva_version", "listar_requerimientos", "leer_requerimiento", "asignar_requerimiento",
+        ],
+        clientes: { "-OwsVUU9wnT_iVM5jQ9S": "STRATIVA" },
+    },
+};
+
+const sha = (t) => crypto.createHash("sha256").update(String(t)).digest();
+const sinAcentos = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
+
+/** Lee la versión latest del secreto con el token de la cuenta de la Function (servidor de metadatos). null si no se puede. */
+async function leerSecretoGcp() {
+    const meta = await fetch("http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
+        { headers: { "Metadata-Flavor": "Google" }, signal: AbortSignal.timeout(3000) });
+    if (!meta.ok) return null;
+    const { access_token: tok } = await meta.json();
+    const url = `https://secretmanager.googleapis.com/v1/projects/${SECRETO.proyecto}/secrets/${SECRETO.nombre}/versions/latest:access`;
+    const r = await fetch(url, { headers: { Authorization: `Bearer ${tok}` }, signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return null;   // 404: no existe · 403: sin permiso · 400 FAILED_PRECONDITION: versión deshabilitada (revocado)
+    const j = await r.json();
+    return Buffer.from((j.payload && j.payload.data) || "", "base64").toString("utf8").trim() || null;
+}
+
+/** Caché del secreto por instancia (60 s): una revocación vale en ≤ 1 min. */
+function crearLector(leer = leerSecretoGcp, ahora = () => Date.now()) {
+    let cache = { valor: null, hasta: 0 };
+    return async () => {
+        if (ahora() < cache.hasta) return cache.valor;
+        let valor = null;
+        try { valor = await leer(); } catch (e) { valor = null; }
+        cache = { valor, hasta: ahora() + CACHE_MS };
+        return valor;
+    };
+}
+
+/** El servicio del token, o null. Solo compara hashes (tiempo constante). */
+async function verificar(dep, authorization) {
+    const m = FORMATO.exec(String(authorization || ""));
+    if (!m || !dep.secretoServicio) return null;
+    const valor = await dep.secretoServicio();
+    if (!valor || !valor.startsWith(PREFIJO)) return null;
+    if (!crypto.timingSafeEqual(sha(m[1]), sha(valor))) return null;
+    return Object.assign({ nombre: "oficina" }, SERVICIOS.oficina);
+}
+
+const err = (t) => ({ content: [{ type: "text", text: t }], isError: true });
+
+/** El cliente de un requerimiento es de los permitidos (por id, o por nombre si todavía no está en la app). */
+function clientePermitido(svc, cliente) {
+    if (!cliente) return false;
+    if (cliente.cid && svc.clientes[cliente.cid]) return true;
+    const nom = sinAcentos(cliente.nombre || cliente.empresa);
+    return !!nom && Object.values(svc.clientes).some((n) => nom.includes(sinAcentos(n)));
+}
+
+/** Las herramientas del conector, recortadas al servicio: solo la lista blanca y solo sus clientes. */
+function acotarHerramientas(H, svc) {
+    const permitidas = new Set(svc.herramientas);
+    const defs = () => H.definiciones().filter((d) => permitidas.has(d.name));
+    const conCid = new Set(defs().filter((d) => d.inputSchema && d.inputSchema.properties && d.inputSchema.properties.cid).map((d) => d.name));
+    const llamar = async (almacen, uid, nombre, entrada) => {
+        if (!permitidas.has(nombre)) return err(`La herramienta ${nombre} no está habilitada para este acceso.`);
+        const e = entrada && typeof entrada === "object" && !Array.isArray(entrada) ? entrada : {};
+        const nombres = Object.values(svc.clientes).join(", ");
+        if (nombre === "listar_clientes") {
+            return { content: [{ type: "text", text: JSON.stringify({ encontrados: Object.keys(svc.clientes).length,
+                clientes: Object.entries(svc.clientes).map(([cid, n]) => ({ cid, nombre: n })) }) }] };
+        }
+        if (conCid.has(nombre) && !svc.clientes[e.cid]) return err(`Este acceso solo trabaja con el cliente ${nombres} (cid ${Object.keys(svc.clientes).join(", ")}).`);
+        if (nombre === "leer_requerimiento" || nombre === "asignar_requerimiento") {
+            const id = String(e.id || "");
+            const r = /^[A-Za-z0-9_-]{1,64}$/.test(id) ? await almacen.leer(`requerimientos/${id}`) : null;
+            if (!r || !clientePermitido(svc, r.cliente)) return err(`Ese requerimiento no es del cliente ${nombres}.`);
+        }
+        const res = await H.llamar(almacen, uid, nombre, e);
+        if (nombre === "listar_requerimientos" && !res.isError) {
+            try {
+                const j = JSON.parse(res.content[0].text);
+                j.requerimientos = (j.requerimientos || []).filter((r) => clientePermitido(svc, r.cliente));
+                return { content: [{ type: "text", text: JSON.stringify(j) }] };
+            } catch (x) { return err("No se pudo filtrar la lista de requerimientos."); }
+        }
+        return res;
+    };
+    return { definiciones: defs, llamar };
+}
+
+module.exports = { verificar, crearLector, acotarHerramientas, clientePermitido, SERVICIOS, SECRETO, PREFIJO, FORMATO };
