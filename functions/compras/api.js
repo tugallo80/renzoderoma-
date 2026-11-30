@@ -140,6 +140,48 @@ function leerFoto(foto) {
 }
 const claveIdem = (s) => crypto.createHash("sha256").update(String(s)).digest("hex").slice(0, 40);
 
+const nroNorm = (n) => String(n || "").replace(/\s+/g, "").replace(/^0+(?=\d)/, "").toUpperCase();
+/** Compra vigente (no anulada) con la misma factura de ese proveedor: mismo número o mismo CUF. */
+async function facturaYaRegistrada(almacen, nombre, nit, factura) {
+    const [provs, alias] = await Promise.all([almacen.leer("base_datos/proveedores"), almacen.leer("base_datos/proveedores_alias")]);
+    const pv = buscarProveedor(provs || {}, alias || {}, nombre, nit);
+    if (!pv.existe) return null;
+    const p = provs[pv.clave] || {};
+    for (const [cid, fa] of Object.entries(p.facturas || {})) {
+        if (!fa || fa.anulada) continue;
+        const mismoNro = nroNorm(fa.nro_factura) && nroNorm(fa.nro_factura) === nroNorm(factura.nro);
+        const mismoCuf = factura.cuf && fa.cuf && String(fa.cuf).replace(/\s+/g, "") === factura.cuf;
+        if (!mismoNro && !mismoCuf) continue;
+        const compra = await almacen.leer(`compras/${fa.compra_id || cid}`);
+        if (compra && compra.estado === "anulada") continue;
+        return { compra_id: fa.compra_id || cid, proveedor: p.nombre || nombre || nit, monto: fa.monto };
+    }
+    return null;
+}
+
+/**
+ * Varias compras en un pedido (ej. el dueño manda muchas fotos de facturas juntas): cada una con SU foto, SUS datos y SU
+ * idempotencia (el id del mensaje de esa foto). Se registran una por una: si una falla o está repetida, las demás siguen.
+ */
+async function registrarLote(almacen, b, quien) {
+    const lista = Array.isArray(b.compras) ? b.compras : [];
+    if (!lista.length) falla("Faltan las compras: [{idempotencia, factura, total, foto, …}].");
+    if (lista.length > 10) falla("Máximo 10 compras por pedido.");
+    const resultados = [];
+    for (let i = 0; i < lista.length; i++) {
+        const c = lista[i] && typeof lista[i] === "object" ? lista[i] : {};
+        try {
+            const r = await registrar(almacen, Object.assign({ cid: b.cid, pid: b.pid, categoria: b.categoria }, c), quien);
+            resultados.push({ n: i + 1, ok: true, id: r.id, repetida: r.repetida, resumen: r.resumen });
+        } catch (e) {
+            if (!(e instanceof ErrorPedido)) throw e;
+            resultados.push({ n: i + 1, ok: false, status: e.status, error: e.message, factura: c.factura && c.factura.nro ? String(c.factura.nro) : null });
+        }
+    }
+    return { registradas: resultados.filter((r) => r.ok && !r.repetida).length, repetidas: resultados.filter((r) => r.ok && r.repetida).length,
+        con_error: resultados.filter((r) => !r.ok).length, resultados };
+}
+
 // ------------------------------------------------------------------ registrar
 async function registrar(almacen, b, quienCrudo) {
     const quien = limpiarQuien(quienCrudo);
@@ -178,6 +220,12 @@ async function registrar(almacen, b, quienCrudo) {
 
     // idempotencia: el primero que llega reserva el id; los reintentos reciben la misma compra
     const ki = claveIdem(idem);
+    // La misma factura (mismo proveedor y número, o mismo CUF) no se registra dos veces aunque llegue en otro mensaje
+    // (ej. el dueño manda muchas fotos juntas y una se repite). Un reintento con la MISMA idempotencia sigue devolviendo la compra.
+    if (factura && !(await almacen.leer(`compras_idem/${ki}`))) {
+        const dup = await facturaYaRegistrada(almacen, provNombre, provNit, factura);
+        if (dup) falla(`Esa factura ya está registrada (nro ${factura.nro} de ${dup.proveedor}, ${dup.monto} Bs, compra ${dup.compra_id}). No la volví a cargar.`, 409);
+    }
     const nuevoId = almacen.nuevaClave();
     const t = await almacen.transaccion(`compras_idem/${ki}`, (v) => (v ? undefined : { id: nuevoId, creado: ahora }));
     let id = nuevoId;
@@ -431,6 +479,7 @@ async function atender(almacen, cuerpo, quien) {
     try {
         switch (b.accion) {
             case "registrar": return { status: 200, cuerpo: await registrar(almacen, b, quien) };
+            case "registrar_lote": return { status: 200, cuerpo: await registrarLote(almacen, b, quien) };
             case "anular": return { status: 200, cuerpo: await anular(almacen, b, quien) };
             case "balance_mensual": return { status: 200, cuerpo: await balanceMensual(almacen, b) };
             case "funcionamiento": return { status: 200, cuerpo: await funcionamiento(almacen, b) };

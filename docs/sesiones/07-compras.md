@@ -122,3 +122,10 @@ Kay actualiza los materiales de la base sin registrar una compra. Solo el dueño
 (tiene que existir, así no se crean repetidos) o `nuevo: true` si no está. Actualiza `p`, `proveedor_ref`, `fecha_mod`, el precio
 del proveedor (`proveedores/{clave}/materiales`) y deja historial antes → después en `base_datos/historial_cambios`, todo en una
 sola escritura. Las compras con ítems ya actualizaban los precios solas (`registrar`).
+
+## Varias facturas juntas y facturas repetidas (30/11)
+
+- `registrar_lote {cid?, pid?, categoria?, compras: [...]}` (Kay: `registrar_compras`): hasta 10 compras, cada una con su foto e
+  idempotencia; se registran una por una y el resultado viene por compra (las que fallan no frenan a las demás).
+- `registrar` rechaza con 409 una factura que ya está cargada y vigente: mismo proveedor y número (sin ceros a la izquierda) o mismo
+  CUF. Un reintento con la misma idempotencia sigue devolviendo la compra (`repetida: true`); una anulada se puede volver a cargar.

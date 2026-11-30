@@ -477,6 +477,15 @@ const ACCIONES = {
             + "registrado_por: {rol, nombre, telefono} } → { id, repetida, proveedor_id, resumen }",
         ejecutar: (p) => compras("registrar", p),
     },
+    registrar_compras: {
+        soloLectura: false,
+        descripcion: "Varias compras en un pedido (cuando el dueño manda muchas fotos de facturas juntas): "
+            + "{ cid?, pid?, categoria? (valen para todas), compras: [ hasta 10 × { idempotencia (el id del mensaje de ESA foto), total, fecha?, "
+            + "proveedor?, factura?, items?, nota?, foto: {datos_base64} (la foto de ESA factura), pagado_con? } ], registrado_por } "
+            + "→ { registradas, repetidas, con_error, resultados: [{n, ok, id?, error?}] }. Cada una se registra por separado: si una falla "
+            + "(o la factura ya estaba cargada: 409, no se duplica), las otras siguen. Leé cada foto por separado y nunca mezcles datos entre fotos.",
+        ejecutar: (p) => compras("registrar_lote", p),
+    },
     actualizar_precios_base: {
         soloLectura: false,
         descripcion: "Actualiza precios de MATERIALES de la base de Rubik con una cotización o lista de precios de un proveedor (sin compra). "
