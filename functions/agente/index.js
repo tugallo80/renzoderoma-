@@ -29,7 +29,10 @@ function crearTrigger({ ANTHROPIC_API_KEY }) {
         const pedido = event.data.val() || {};
         await event.data.ref.remove();
         // Defensa extra: la cola solo la escribe la Function, pero igual se revisa la lista blanca.
-        if (!pedido.cid || !pedido.pid || !(await esHub(pedido.uid))) {
+        // dueño (hub) o socio de la sociedad en un cliente de la sociedad (functions/sociedad/acceso.js)
+        const SA = require("../sociedad/acceso");
+        const permitido = pedido.cid && pedido.pid && ((await esHub(pedido.uid)) || ((await SA.esSocio(pedido.uid)) && (await SA.espacioCliente(pedido.cid)) === "sociedad"));
+        if (!permitido) {
             console.warn("[agenteTurno] pedido rechazado", pedido.cid, pedido.pid);
             return;
         }

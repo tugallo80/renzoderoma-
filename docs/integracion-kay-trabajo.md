@@ -44,11 +44,12 @@ detalle, cantidad, unidad y precio, y foto del recibo). Vence a los 30 días y s
 2026-11-21: **gastos de funcionamiento del taller**: `registrar_compra` acepta `categoria` (alquiler, mantenimiento, herramientas,
 servicios, otros; sin cid/pid) y hay `gastos_funcionamiento { mes? }` (lectura). `balance_mensual` separa compras de proyectos,
 funcionamiento y sin clasificar. Detalle en `docs/sesiones/07-compras.md`.
-2026-12-01: **Sociedad Rubik × Strativa** — campo `espacio` = `rubik` | `sociedad` en clientes, proyectos, requerimientos y
-cotizaciones (sin campo = rubik; el proyecto hereda del cliente). `requerimiento {accion: crear}` acepta `espacio`: usar
-`"sociedad"` si el pedido viene de Leonardo, de Sergio o de un cliente de la sociedad (si no se da, toma el de su cliente).
-`crear_cliente` acepta `espacio`; `listar_clientes` lo devuelve y filtra por él. `requerimientos_pendientes` devuelve
-`espacio`. Detalle en `docs/sesiones/12-sociedad.md`.
+2026-12-01: **Módulo de socio "Sociedad Rubik × Strativa"** (NO es un cliente; STRATIVA sigue siendo cliente de Rubik) —
+campo `espacio` = `rubik` | `sociedad` en clientes, proyectos, requerimientos y cotizaciones (sin campo = rubik; el proyecto
+hereda del cliente). Pedidos de Leonardo, de Sergio o de un cliente de la sociedad → `requerimiento {accion: crear,
+espacio: "sociedad"}`. Facturas que manda un socio → `registrar_compra` con `registrado_por.rol = "socio"`: costo real del
+proyecto y propuesta de precio para el dueño (la base no cambia). `crear_cliente` acepta `espacio`; `listar_clientes` lo
+devuelve y filtra. Detalle en `docs/sesiones/12-sociedad.md`.
 2026-12-01: **pedidos que llegan a Kay → requerimientos** — `requerimiento {accion: crear}` acepta
 `origen {canal: whatsapp|plataforma|gmail, ref, remitente?, asunto?}`: con `ref` (id del mensaje de WhatsApp o del correo) el
 mismo pedido no se crea dos veces (`repetido: true`, devuelve el mismo id). `adjuntar` acepta `ref` (id del media de WhatsApp o

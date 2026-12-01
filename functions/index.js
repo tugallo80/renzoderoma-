@@ -86,18 +86,21 @@ async function requireAuth(req, res) {
 
 // ── Agente IA cotizador (docs/sesiones/04-agente-ia.md) ───────────────────────
 const agente = require("./agente");
-exports.agenteApi   = agente.crearApi({ requireAuth, applyCors });
+// Módulo de socio (Sociedad Rubik × Strativa): estas APIs aceptan también a los socios, SOLO dentro de la sociedad
+// (functions/sociedad/acceso.js: qué acciones y sobre qué clientes). El dueño sigue igual.
+const { requireAuthModulo, REGLAS: REGLAS_SOCIEDAD } = require("./sociedad/acceso");
+exports.agenteApi   = agente.crearApi({ requireAuth: requireAuthModulo(REGLAS_SOCIEDAD.agente), applyCors });
 exports.agenteTurno = agente.crearTrigger({ ANTHROPIC_API_KEY });
 
 // ── Requerimientos: lo que pidió el cliente, sin IA (docs/sesiones/06-render-requerimiento.md) ──
-exports.requerimientoApi = require("./requerimientos").crearApi({ requireAuth, applyCors });
+exports.requerimientoApi = require("./requerimientos").crearApi({ requireAuth: requireAuthModulo(REGLAS_SOCIEDAD.requerimientos), applyCors });
 
 // ── Compras: una sola regla para compras y facturas de compra (docs/sesiones/07-compras.md) ──
-exports.comprasApi = require("./compras").crearApi({ requireAuth, applyCors });
+exports.comprasApi = require("./compras").crearApi({ requireAuth: requireAuthModulo(REGLAS_SOCIEDAD.compras), applyCors });
 // Licitaciones: una sola lógica en el servidor para la app, Kay y Claude (docs/sesiones/08-operaciones-kay.md)
-exports.licitacionesApi = require("./licitaciones").crearApi({ requireAuth, applyCors });
+exports.licitacionesApi = require("./licitaciones").crearApi({ requireAuth: requireAuthModulo(REGLAS_SOCIEDAD.licitaciones), applyCors });
 // Finanzas del proyecto: una sola fórmula de gasto, cobrado y utilidad (Sesión 9, Lote 2)
-exports.proyectosApi = require("./proyectos").crearApi({ requireAuth, applyCors });
+exports.proyectosApi = require("./proyectos").crearApi({ requireAuth: requireAuthModulo(REGLAS_SOCIEDAD.proyectos), applyCors });
 // Sociedad Rubik × Strativa: espacio propio, el dueño ve todo y los socios solo la sociedad (functions/sociedad)
 exports.sociedadApi = require("./sociedad").crearApi({ applyCors });
 exports.cobrosApi = require("./cobros").crearApi({ requireAuth, applyCors });

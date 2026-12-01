@@ -17,7 +17,8 @@ function crearApi({ applyCors }) {
         let usuario;
         try { usuario = await admin.auth().verifyIdToken(h.slice(7).trim()); } catch (e) { return res.status(401).json({ error: "Sesión vencida: volvé a entrar." }); }
         const quien = { uid: usuario.uid, nombre: usuario.name || usuario.email || null, via: "app" };
-        const r = await S.atender(crearAlmacen(admin, S.RUTAS, S.ARCHIVOS), req.body || {}, quien, { auth: admin.auth() });
+        const r = await S.atender(crearAlmacen(admin, S.RUTAS, S.ARCHIVOS), req.body || {}, quien, { auth: admin.auth(),
+            finanzas: (cid, pid) => require("../proyectos/finanzas").calcular(require("../proyectos").almacenFinanzas(), cid, pid) });
         res.status(r.status).json(r.cuerpo);
     });
 }

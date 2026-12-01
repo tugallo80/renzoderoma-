@@ -22,7 +22,47 @@
           ".read":  "auth != null && auth.uid === $uid",
           ".write": false
         }
+      },
+      // Socios del módulo "Sociedad Rubik × Strativa" (los da el dueño desde sociedad.html → /api/sociedad)
+      "sociedad": {
+        "$uid": {
+          ".read":  "auth != null && auth.uid === $uid",
+          ".write": false
+        }
       }
+    },
+
+    // ─── MÓDULO DE SOCIO: SOCIEDAD RUBIK × STRATIVA (docs/sesiones/12-sociedad.md) ─────────────
+    // Campo `espacio` en clientes/{cid}: "sociedad" | "rubik" (sin campo = rubik). El dueño (hub) ve y hace todo.
+    // Un socio: lista SOLO los clientes con espacio "sociedad" (consulta orderByChild('espacio').equalTo('sociedad')),
+    // lee y escribe esos clientes y TODO lo de sus proyectos (presupuesto/APU, compras, cronograma, producción,
+    // licitaciones, pagos), y no puede sacar un cliente de la sociedad ni ver nada de Rubik.
+    "clientes": {
+      ".read":  "auth != null && (root.child('acceso').child('hub').child(auth.uid).val() === true || (root.child('acceso').child('sociedad').child(auth.uid).val() === true && query.orderByChild === 'espacio' && query.equalTo === 'sociedad'))",
+      ".write": "auth != null && root.child('acceso').child('hub').child(auth.uid).val() === true",
+      ".indexOn": ["espacio"],
+      "$cid": {
+        ".read":  "auth != null && root.child('acceso').child('sociedad').child(auth.uid).val() === true && data.child('espacio').val() === 'sociedad'",
+        ".write": "auth != null && root.child('acceso').child('sociedad').child(auth.uid).val() === true && newData.child('espacio').val() === 'sociedad' && (!data.exists() || data.child('espacio').val() === 'sociedad')"
+      }
+    },
+    "proyectos": {
+      ".read":  "auth != null && root.child('acceso').child('hub').child(auth.uid).val() === true",
+      ".write": "auth != null && root.child('acceso').child('hub').child(auth.uid).val() === true",
+      "$cid": {
+        ".read":  "auth != null && root.child('acceso').child('sociedad').child(auth.uid).val() === true && root.child('clientes').child($cid).child('espacio').val() === 'sociedad'",
+        ".write": "auth != null && root.child('acceso').child('sociedad').child(auth.uid).val() === true && root.child('clientes').child($cid).child('espacio').val() === 'sociedad'"
+      }
+    },
+    // Base de precios: compartida, solo lectura para los socios. Sus facturas generan propuestas (base_propuestas) que
+    // aprueba el dueño en /api/sociedad: nada cambia la base sin su aprobación.
+    "base_datos": {
+      ".read":  "auth != null && (root.child('acceso').child('hub').child(auth.uid).val() === true || root.child('acceso').child('sociedad').child(auth.uid).val() === true)",
+      ".write": "auth != null && root.child('acceso').child('hub').child(auth.uid).val() === true"
+    },
+    "base_propuestas": {
+      ".read":  "auth != null && (root.child('acceso').child('hub').child(auth.uid).val() === true || root.child('acceso').child('sociedad').child(auth.uid).val() === true)",
+      ".write": false
     },
 
     // ─── PORTAFOLIO PÚBLICO ────────────────────────────────────────

@@ -223,6 +223,20 @@ prueba('muchas fotos juntas: lote con su foto e idempotencia cada una, factura r
     ok(await reg(alm, { idempotencia: 'wamid-0005', factura: fac('91', 150), total: 150, cid: 'cliA', pid: 'proyA' }));
 });
 
+prueba('factura de un SOCIO de la sociedad: costo real del proyecto y propuesta de precio, la base no cambia', async () => {
+    const alm = base();
+    const SOCIO = { uid: 'leo', rol: 'socio', nombre: 'Leonardo', via: 'app' };
+    const c = ok(await reg(alm, { idempotencia: 'soc-0001', cid: 'cliA', pid: 'proyA', total: 700, fecha: '2026-12-01', proveedor: { nombre: 'Maderas Demo' },
+        items: [{ material: 'MDF 18MM', cantidad: 2, unidad: 'plancha', precio: 350 }] }, SOCIO));
+    const D = alm.datos;
+    assert.equal(D.base_datos.materiales['MDF 18MM'].p, 300, 'la base no cambia');
+    const props = Object.values(D.base_propuestas || {});
+    assert.equal(props.length, 1); assert.equal(props[0].precio_actual, 300); assert.equal(props[0].precio_nuevo, 350); assert.equal(props[0].estado, 'pendiente'); assert.equal(props[0].compra_id, c.id);
+    assert.equal(D.proyectos.cliA.proyA.gasto_total, 100 + 700, 'costo real en el proyecto');
+    ok(await reg(alm, { idempotencia: 'due-0001', cid: 'cliA', pid: 'proyA', total: 360, items: [{ material: 'MDF 18MM', cantidad: 1, unidad: 'plancha', precio: 360 }] }));
+    assert.equal(D.base_datos.materiales['MDF 18MM'].p, 360, 'el dueño sí actualiza');
+});
+
 let n = 0;
 for (const [nombre, fn] of pruebas) {
     try { await fn(); n++; console.log('ok  ', nombre); }
