@@ -25,6 +25,7 @@ const SERVICIOS = {
             "listar_clientes", "listar_proyectos", "crear_proyecto", "abrir_cotizacion", "registrar_mensaje_del_dueno",
             "registrar_lectura_de_archivo", "buscar_base", "medicion_3d", "armar_borrador", "ver_borrador",
             "listar_requerimientos", "leer_requerimiento",
+            "enviar_por_whatsapp", "enviar_por_mail",   // Kay envía; la oficina confirma con el usuario antes (functions/envios)
         ],
         clientes: null,   // null = todos los clientes; un objeto {cid: nombre} lo limita a esos
     },

@@ -933,9 +933,56 @@ prueba('crear_licitacion y cambiar_estado_proyecto por el conector (proveedor bu
     assert.ok((await llamar(ent, 'cambiar_estado_proyecto', { cid: 'cliDemo', pid: 'proyDemo', estado: 'volando', idempotencia: 'wamid.e2', registrado_por: RP })).error);
 });
 
+prueba('envíos de Kay: enviar_por_whatsapp y enviar_por_mail con confirmación, registro, límite por hora y archivos solo del bucket privado', async () => {
+    const SV = require('../../functions/mcp/servicio.js');
+    const ENV = require('../../functions/envios/index.js');
+    const ent = crearEntorno();
+    const archivos = { 'cotizaciones/counter.pdf': Buffer.from('%PDF-1.4 demo') };
+    let empujes = 0;
+    globalThis.__rubikDepsEnvios = {
+        metaArchivo: async (r) => { if (!archivos[r]) throw new Error('404'); return { bytes: archivos[r].length, mime: 'application/pdf' }; },
+        bajar: async (r) => archivos[r], empujar: async () => { empujes++; },
+    };
+    try {
+        const svc = Object.assign({ nombre: 'oficina' }, SV.SERVICIOS.oficina);
+        const T = SV.acotarHerramientas(H, svc);
+        const nombres = T.definiciones().map((d) => d.name);
+        assert.ok(nombres.includes('enviar_por_whatsapp') && nombres.includes('enviar_por_mail'), 'el token de la oficina las tiene');
+        const ll = async (n, e) => { const r = await T.llamar(ent.almacen, svc.uid, n, e); return { error: !!r.isError, txt: r.content[0].text, json: (() => { try { return JSON.parse(r.content[0].text); } catch (x) { return null; } })() }; };
+        const conf = { confirmado_por: 'Renzo', confirmacion: 'sí, mandalo', pedido_por: 'Tomás (oficina)' };
+        const w = await ll('enviar_por_whatsapp', Object.assign({ numero: '70000001', mensaje: 'Hola, te paso la cotización', archivo_url: 'gs://rubik-bolivia-oficina/cotizaciones/counter.pdf', idempotencia: 'env-0001' }, conf));
+        assert.equal(w.error, false, w.txt); assert.equal(w.json.destino, '59170000001'); assert.equal(w.json.estado, 'pendiente');
+        const reg = ent.almacen.datos.envios_kay[w.json.envio_id];
+        assert.equal(reg.pedido_por, 'Tomás (oficina)'); assert.equal(reg.confirmado_por, 'Renzo'); assert.equal(reg.archivo.nombre, 'counter.pdf'); assert.ok(reg.creado);
+        const aviso = Object.values(ent.almacen.datos.avisos_kay).find((a) => a.tipo === 'enviar_whatsapp');
+        assert.equal(aviso.datos.envio_id, w.json.envio_id); assert.equal(empujes, 1, 'Kay se entera al instante');
+        assert.equal((await ll('enviar_por_whatsapp', Object.assign({ numero: '70000001', mensaje: 'Hola, te paso la cotización', idempotencia: 'env-0001' }, conf))).json.repetida, true, 'el reintento no duplica');
+        // sin confirmación, URL externa, otro bucket, archivo inexistente, datos malos
+        assert.ok((await ll('enviar_por_whatsapp', { numero: '70000001', mensaje: 'x', idempotencia: 'env-0002', confirmado_por: '', confirmacion: '' })).error);
+        for (const u of ['https://evil.example/x.pdf', 'gs://otro-bucket/x.pdf', 'gs://rubik-bolivia-oficina/../secreto', 'gs://rubik-bolivia-oficina/no/existe.pdf']) {
+            assert.ok((await ll('enviar_por_mail', Object.assign({ correo: 'a@b.com', asunto: 'x', mensaje: 'x', archivo_url: u, idempotencia: 'env-u-' + u.length }, conf))).error, u);
+        }
+        assert.ok((await ll('enviar_por_mail', Object.assign({ correo: 'malo', asunto: 'x', mensaje: 'x', idempotencia: 'env-0003' }, conf))).error);
+        assert.ok((await ll('enviar_por_whatsapp', Object.assign({ numero: '12', mensaje: 'x', idempotencia: 'env-0004' }, conf))).error);
+        const m = await ll('enviar_por_mail', Object.assign({ correo: 'Cliente@Demo.bo', asunto: 'Cotización', mensaje: 'Adjunto', idempotencia: 'env-0005' }, conf));
+        assert.equal(m.json.destino, 'cliente@demo.bo');
+        // límite por hora
+        ent.almacen.datos.config = Object.assign(ent.almacen.datos.config || {}, { envios_kay: { limite_hora: 2 } });
+        const lim = await ll('enviar_por_mail', Object.assign({ correo: 'x@demo.bo', asunto: 'x', mensaje: 'x', idempotencia: 'env-0006' }, conf));
+        assert.ok(lim.error && /Límite/.test(lim.txt), lim.txt);
+        // Kay: archivo, resultado y registro
+        const al = acotar(ent.almacen, ENV.RUTAS);
+        const ar = await ENV.archivoDe(al, { id: w.json.envio_id }, globalThis.__rubikDepsEnvios);
+        assert.equal(Buffer.from(ar.base64, 'base64').toString(), '%PDF-1.4 demo');
+        await ENV.resultado(al, { id: w.json.envio_id, estado: 'enviado', detalle: 'wamid.x' });
+        const rg = await ENV.registro(al, {});
+        assert.equal(rg.envios.find((e) => e.id === w.json.envio_id).estado, 'enviado'); assert.equal(rg.envios.length, 2);
+    } finally { delete globalThis.__rubikDepsEnvios; }
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
-prueba('token de servicio (oficina): formato, secreto, 12 herramientas sin aplicar ni asignar; todos los clientes o una lista', async () => {
+prueba('token de servicio (oficina): formato, secreto, 14 herramientas (sin aplicar ni asignar); todos los clientes o una lista', async () => {
     const SV = require('../../functions/mcp/servicio.js');
     const ent = crearEntorno();
     const STR = '-OwsVUU9wnT_iVM5jQ9S';
@@ -960,7 +1007,7 @@ prueba('token de servicio (oficina): formato, secreto, 12 herramientas sin aplic
     const T = SV.acotarHerramientas(H, svc);
     const nombres = T.definiciones().map((d) => d.name).sort();
     assert.deepEqual(nombres, [...SV.SERVICIOS.oficina.herramientas].sort());
-    assert.equal(nombres.length, 12);
+    assert.equal(nombres.length, 14, '12 de cotización y requerimientos + 2 envíos de Kay');
     for (const n of ['aplicar_al_presupuesto', 'nueva_version', 'asignar_requerimiento', 'crear_cliente', 'cambiar_estado_proyecto', 'guardar_en_base']) {
         assert.ok(!nombres.includes(n), n); assert.ok((await ll(T, n, { cid: STR, pid: 'pS' })).error, n);
     }

@@ -6,6 +6,10 @@
 const L = require("../licitaciones/api");
 const P = require("../proyectos");
 const E = require("../proyectos/estado");
+const ENV = require("../envios");
+// Bucket privado de la oficina y empuje a Kay (las pruebas lo reemplazan con globalThis.__rubikDepsEnvios).
+let depsEnvios = null;
+const dEnv = () => globalThis.__rubikDepsEnvios || depsEnvios || (depsEnvios = ENV.depsReales(require("firebase-admin")));
 
 const REGISTRADO_POR = {
     type: "object", description: "Quién pide el cambio: {rol: dueño|supervisor|compras|…, nombre, telefono?}. Va al historial.",
@@ -13,6 +17,13 @@ const REGISTRADO_POR = {
     required: ["rol", "nombre"],
 };
 const IDEM = { type: "string", minLength: 6, maxLength: 200, description: "Clave única del pedido (ej. el id del mensaje): repetirla no repite el cambio." };
+const CONFIRMA = {
+    confirmado_por: { type: "string", maxLength: 80, description: "Quién dijo que sí al envío (el usuario), después de ver destino, mensaje y archivo." },
+    confirmacion: { type: "string", maxLength: 300, description: "Lo que respondió el usuario al confirmar (textual)." },
+    pedido_por: { type: "string", maxLength: 80, description: "Quién pidió el envío (si no es el mismo que confirmó)." },
+    archivo_url: { type: "string", maxLength: 450, description: "Opcional: SOLO gs://rubik-bolivia-oficina/<ruta> (bucket privado). No se aceptan links externos." },
+    idempotencia: IDEM,
+};
 
 /** Corre una operación de un módulo y convierte su {status, cuerpo} en resultado o error de herramienta. */
 function correrModulo(falla, mod, almacenDe) {
@@ -28,7 +39,38 @@ module.exports = function crear({ falla, acotar }) {
     const proy = correrModulo(falla, P, (a) => acotar(a, P.RUTAS));
     const quienDe = (uid, rp) => ({ uid, rol: rp && rp.rol, nombre: rp && rp.nombre, telefono: rp && rp.telefono, via: (rp && rp.via) || "claude" });
 
+    const envio = (canal) => async (almacen, uid, e) => {
+        try { return await ENV.pedir(acotar(almacen, ENV.RUTAS), canal, e, { uid, via: "conector" }, dEnv()); }
+        catch (err) { if (err && err.status) falla(err.message); throw err; }
+    };
     return [
+        {
+            def: {
+                name: "enviar_por_whatsapp",
+                title: "Enviar por WhatsApp (desde el número de Kay)",
+                description: "Kay envía un mensaje (y opcionalmente un archivo) por WhatsApp desde SU número. ANTES de llamarla, mostrale al usuario el número, el mensaje y el archivo y esperá su sí: va en confirmado_por y confirmacion. Queda registrado (quién lo pidió, a quién, qué, cuándo) y hay un límite de envíos por hora. Archivo: solo gs://rubik-bolivia-oficina/… El envío lo hace Kay: la respuesta es el pedido registrado (envio_id, estado pendiente).",
+                inputSchema: { type: "object", properties: Object.assign({
+                    numero: { type: "string", maxLength: 20, description: "WhatsApp con código de país (ej. 59170000000; 8 dígitos = Bolivia)." },
+                    mensaje: { type: "string", maxLength: 4000 },
+                }, CONFIRMA), required: ["numero", "mensaje", "confirmado_por", "confirmacion", "idempotencia"] },
+                annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+            },
+            correr: envio("whatsapp"),
+        },
+        {
+            def: {
+                name: "enviar_por_mail",
+                title: "Enviar por mail (desde el correo de Kay)",
+                description: "Kay envía un correo (y opcionalmente un archivo adjunto) desde SU cuenta de mail. ANTES de llamarla, mostrale al usuario el correo, el asunto, el mensaje y el archivo y esperá su sí: va en confirmado_por y confirmacion. Queda registrado y hay un límite de envíos por hora. Archivo: solo gs://rubik-bolivia-oficina/… El envío lo hace Kay: la respuesta es el pedido registrado (envio_id, estado pendiente).",
+                inputSchema: { type: "object", properties: Object.assign({
+                    correo: { type: "string", maxLength: 160 },
+                    asunto: { type: "string", maxLength: 200 },
+                    mensaje: { type: "string", maxLength: 4000 },
+                }, CONFIRMA), required: ["correo", "asunto", "mensaje", "confirmado_por", "confirmacion", "idempotencia"] },
+                annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+            },
+            correr: envio("mail"),
+        },
         {
             def: {
                 name: "buscar_trabajador",

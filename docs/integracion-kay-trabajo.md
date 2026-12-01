@@ -44,6 +44,12 @@ detalle, cantidad, unidad y precio, y foto del recibo). Vence a los 30 días y s
 2026-11-21: **gastos de funcionamiento del taller**: `registrar_compra` acepta `categoria` (alquiler, mantenimiento, herramientas,
 servicios, otros; sin cid/pid) y hay `gastos_funcionamiento { mes? }` (lectura). `balance_mensual` separa compras de proyectos,
 funcionamiento y sin clasificar. Detalle en `docs/sesiones/07-compras.md`.
+2026-12-01: **Envíos de Kay pedidos por el conector** — herramientas `enviar_por_whatsapp` y `enviar_por_mail` (la oficina las usa
+con su token, después de confirmar con el usuario). Rubik registra el pedido (`envios_kay`) y le manda a Kay un aviso
+`enviar_whatsapp` / `enviar_mail` (datos: `envio_id`, `destino`, `asunto`, `mensaje`, `archivo`). Kay lo envía desde su número o
+su correo, pide el archivo con `envio_archivo {id}` (solo del bucket privado gs://rubik-bolivia-oficina) y cierra con
+`envio_resultado {id, estado: enviado|fallo, detalle}` + `avisos_confirmar`. `envios_registro` lista lo enviado. Límite: 20 por
+hora. Detalle en `docs/envios-kay.md`.
 2026-12-01: **Módulo de socio "Sociedad Rubik × Strativa"** (NO es un cliente; STRATIVA sigue siendo cliente de Rubik) —
 campo `espacio` = `rubik` | `sociedad` en clientes, proyectos, requerimientos y cotizaciones (sin campo = rubik; el proyecto
 hereda del cliente). Pedidos de Leonardo, de Sergio o de un cliente de la sociedad → `requerimiento {accion: crear,

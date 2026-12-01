@@ -129,4 +129,8 @@ idempotentes. **Antes de cada cambio, decile al dueño qué vas a hacer y esper�
   historial antes → después. Con el sí del dueño.
 - **`cambiar_monto_cierre`** `{cid, pid, monto | quitar: true, motivo?, idempotencia, registrado_por}` → fija el monto de venta
   cerrado con el cliente (reemplaza al presupuesto en las finanzas; los extras del cliente se suman aparte), con historial. Con el sí del dueño.
+- **`enviar_por_whatsapp`** `{numero, mensaje, archivo_url?, confirmado_por, confirmacion, pedido_por?, idempotencia}` y
+  **`enviar_por_mail`** `{correo, asunto, mensaje, archivo_url?, confirmado_por, confirmacion, pedido_por?, idempotencia}` → Kay lo
+  envía desde su número o su correo. **Antes, confirmá con el dueño** (destino, mensaje y archivo) y pasá quién dijo que sí y
+  qué dijo. Archivo solo `gs://rubik-bolivia-oficina/…`. Queda registrado y hay un límite de envíos por hora.
 
