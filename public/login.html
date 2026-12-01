@@ -199,14 +199,30 @@
     }
 
     // Recuperar contraseña → manda WhatsApp al agente IA
+    // Manda el correo de Firebase para crear una contraseña nueva (antes abría el WhatsApp del propio dueño).
     function recuperarPassword(ev) {
         if (ev && ev.preventDefault) ev.preventDefault();
         const email = (document.getElementById('email').value || '').trim();
-        const linea = email
-            ? `Hola agente IA, olvidé mi contraseña de Rubik OS. Mi email es: ${email}`
-            : `Hola agente IA, olvidé mi contraseña de Rubik OS. Por favor ayúdame a recuperar el acceso.`;
-        const url = `https://wa.me/59176868833?text=${encodeURIComponent(linea)}`;
-        window.open(url, '_blank');
+        const errorMsg = document.getElementById('error-msg');
+        if (!email) {
+            errorMsg.style.color = "#ff453a";
+            errorMsg.innerText = "Escribí tu correo arriba y volvé a tocar «¿Olvidaste tu contraseña?».";
+            return;
+        }
+        errorMsg.style.color = "#a1a1a6";
+        errorMsg.innerText = "Enviando el correo...";
+        firebase.auth().languageCode = 'es';
+        firebase.auth().sendPasswordResetEmail(email, { url: location.origin + '/login.html' })
+            .then(() => {
+                errorMsg.style.color = "#30d158";
+                errorMsg.innerText = "Listo: te mandamos un correo a " + email + " con un link para crear una contraseña nueva. Revisá también Spam.";
+            })
+            .catch(err => {
+                errorMsg.style.color = "#ff453a";
+                errorMsg.innerText = err.code === 'auth/invalid-email' ? 'Email inválido.'
+                    : err.code === 'auth/network-request-failed' ? 'Sin conexión. Probá de nuevo.'
+                    : 'No se pudo enviar el correo (' + (err.code || 'error') + ').';
+            });
     }
 
     // Al cargar: prefill email, marcar vista preferida, y AUTO-REDIRECT si ya hay sesión
