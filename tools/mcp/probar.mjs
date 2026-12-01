@@ -935,7 +935,7 @@ prueba('crear_licitacion y cambiar_estado_proyecto por el conector (proveedor bu
 
 // ------------------------------------------------------------------ correr
 let bien = 0;
-prueba('token de servicio (oficina): formato, secreto, solo 15 herramientas y solo el cliente STRATIVA', async () => {
+prueba('token de servicio (oficina): formato, secreto, 12 herramientas sin aplicar ni asignar; todos los clientes o una lista', async () => {
     const SV = require('../../functions/mcp/servicio.js');
     const ent = crearEntorno();
     const STR = '-OwsVUU9wnT_iVM5jQ9S';
@@ -955,22 +955,26 @@ prueba('token de servicio (oficina): formato, secreto, solo 15 herramientas y so
     await SV.verificar(ent.dep, `Bearer ${token}`); assert.equal(leidas, 1, 'caché de 60 s');
     secreto = null; reloj += 61000;   // revocado (versión deshabilitada)
     assert.equal(await SV.verificar(ent.dep, `Bearer ${token}`), null, 'revocado en ≤ 1 min');
+    const ll = async (T, n, e) => { const r = await T.llamar(ent.almacen, svc.uid, n, e); return { error: !!r.isError, json: (() => { try { return JSON.parse(r.content[0].text); } catch (x) { return r.content[0].text; } })() }; };
+    // la oficina hoy: todos los clientes, solo borradores
     const T = SV.acotarHerramientas(H, svc);
     const nombres = T.definiciones().map((d) => d.name).sort();
-    assert.deepEqual(nombres, [...SV.SERVICIOS.oficina.herramientas].sort(), 'las 15 y ninguna más');
-    const ll = async (n, e) => { const r = await T.llamar(ent.almacen, svc.uid, n, e); return { error: !!r.isError, json: (() => { try { return JSON.parse(r.content[0].text); } catch (x) { return r.content[0].text; } })() }; };
-    assert.deepEqual((await ll('listar_clientes', {})).json.clientes, [{ cid: STR, nombre: 'STRATIVA' }]);
-    assert.ok((await ll('crear_cliente', { nombre: 'x' })).error);
-    assert.ok((await ll('cambiar_estado_proyecto', { cid: STR, pid: 'pS', estado: 'cerrado' })).error);
-    assert.ok((await ll('listar_proyectos', { cid: 'cliDemo' })).error, 'otro cliente');
-    assert.ok((await ll('ver_borrador', { cid: 'cliDemo', pid: 'proyDemo', conv: 'principal' })).error);
-    const lp = await ll('listar_proyectos', { cid: STR });
-    assert.equal(lp.error, false, JSON.stringify(lp.json));
-    const lr = await ll('listar_requerimientos', {});
-    assert.deepEqual(lr.json.requerimientos.map((r) => r.id).sort(), ['rN', 'rS'], 'el de otro cliente no aparece');
-    assert.ok((await ll('leer_requerimiento', { id: 'rO', sin_imagenes: true })).error);
-    assert.equal((await ll('leer_requerimiento', { id: 'rS', sin_imagenes: true })).error, false);
-    assert.ok((await ll('asignar_requerimiento', { id: 'rO', cid: STR, pid: 'pS', conv: 'c', confirmacion: 'dueño:x' })).error);
+    assert.deepEqual(nombres, [...SV.SERVICIOS.oficina.herramientas].sort());
+    assert.equal(nombres.length, 12);
+    for (const n of ['aplicar_al_presupuesto', 'nueva_version', 'asignar_requerimiento', 'crear_cliente', 'cambiar_estado_proyecto', 'guardar_en_base']) {
+        assert.ok(!nombres.includes(n), n); assert.ok((await ll(T, n, { cid: STR, pid: 'pS' })).error, n);
+    }
+    assert.ok((await ll(T, 'listar_clientes', {})).json.clientes.length >= 2, 've todos los clientes');
+    assert.equal((await ll(T, 'listar_proyectos', { cid: 'cliDemo' })).error, false, 'cotiza en cualquier cliente');
+    assert.deepEqual((await ll(T, 'listar_requerimientos', {})).json.requerimientos.map((r) => r.id).sort(), ['rN', 'rO', 'rS']);
+    assert.equal((await ll(T, 'leer_requerimiento', { id: 'rO', sin_imagenes: true })).error, false);
+    // con una lista de clientes (por si se vuelve a limitar)
+    const T2 = SV.acotarHerramientas(H, { ...svc, clientes: { [STR]: 'STRATIVA' } });
+    assert.deepEqual((await ll(T2, 'listar_clientes', {})).json.clientes, [{ cid: STR, nombre: 'STRATIVA' }]);
+    assert.ok((await ll(T2, 'listar_proyectos', { cid: 'cliDemo' })).error, 'otro cliente');
+    assert.equal((await ll(T2, 'listar_proyectos', { cid: STR })).error, false);
+    assert.deepEqual((await ll(T2, 'listar_requerimientos', {})).json.requerimientos.map((r) => r.id).sort(), ['rN', 'rS']);
+    assert.ok((await ll(T2, 'leer_requerimiento', { id: 'rO', sin_imagenes: true })).error);
 });
 
 for (const [n, fn] of pruebas) {

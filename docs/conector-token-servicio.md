@@ -7,12 +7,13 @@ conector MCP `rubikMcp` desde la API de Anthropic, **sin login OAuth**.
 - **Formato**: `rbk_svc_` + 43 caracteres base64url. Se manda como `Authorization: Bearer rbk_svc_…` (en la API de
   Anthropic: `mcp_servers[].authorization_token`, sin el `Bearer`).
 - **URL**: `https://us-central1-rubik-bolivia.cloudfunctions.net/rubikMcp/mcp` (o `https://rubikbolivia.com/mcp`).
-- **Qué puede**: solo `listar_clientes`, `listar_proyectos`, `crear_proyecto`, `abrir_cotizacion`,
-  `registrar_mensaje_del_dueno`, `registrar_lectura_de_archivo`, `buscar_base`, `medicion_3d`, `armar_borrador`,
-  `ver_borrador`, `aplicar_al_presupuesto`, `nueva_version`, `listar_requerimientos`, `leer_requerimiento` y
-  `asignar_requerimiento`, y solo con el cliente **STRATIVA** (`-OwsVUU9wnT_iVM5jQ9S`). `listar_clientes` devuelve solo
-  STRATIVA; los requerimientos de otros clientes no aparecen ni se pueden leer o asignar. Queda registrado como
-  `servicio:oficina`.
+- **Qué puede** (desde el 01/12): ve y cotiza en **todos los clientes**, pero solo deja **borradores**. Herramientas:
+  `listar_clientes`, `listar_proyectos`, `crear_proyecto`, `abrir_cotizacion`, `registrar_mensaje_del_dueno`,
+  `registrar_lectura_de_archivo`, `buscar_base`, `medicion_3d`, `armar_borrador`, `ver_borrador`, `listar_requerimientos` y
+  `leer_requerimiento`. **Afuera**: `aplicar_al_presupuesto`, `nueva_version` y `asignar_requerimiento` (los aplica el dueño
+  en la app), y todo lo demás (crear clientes, licitaciones, estados, base de precios…). Queda registrado como
+  `servicio:oficina`. Para volver a limitarlo a ciertos clientes: `clientes: {cid: nombre}` en `SERVICIOS.oficina`
+  (`functions/mcp/servicio.js`); hasta el 01/12 era solo STRATIVA (`-OwsVUU9wnT_iVM5jQ9S`).
 - **Cómo lo valida** (`functions/mcp/servicio.js`): lee el secreto con la cuenta de cómputo de las Functions (caché 60 s) y
   compara hashes en tiempo constante. Si el secreto no existe o está deshabilitado, el token no vale; el login normal de
   claude.ai sigue igual.
