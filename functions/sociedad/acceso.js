@@ -2,31 +2,36 @@
  * Accesos del módulo de socio "Sociedad Rubik × Strativa" en las APIs (lo que valida el SERVIDOR, no la pantalla).
  *
  * - Dueño (lista blanca /acceso/hub): todo, como siempre.
- * - Socio (/acceso/sociedad/{uid} = true): acceso TOTAL dentro del módulo y NADA afuera. En cada API solo pasan las
- *   acciones de la lista, y solo sobre clientes del espacio "sociedad" (clientes/{cid}/espacio). Lo global de Rubik
+ * - Participante del módulo (/acceso/sociedad/{uid}: socio, operativo, lector…; functions/sociedad/participantes.js):
+ *   solo DENTRO de la sociedad y según sus ALCANCES (grupo → ver | editar). En cada API solo pasan las acciones de la
+ *   lista, sobre clientes del espacio "sociedad", y si el alcance del grupo de esa acción lo permite. Lo global de Rubik
  *   (balances, otros clientes, contabilidad del taller) queda cerrado.
  *
- * requireAuthModulo(reglas) → función (req, res) como requireAuth, que además pone usuario.rubik_rol = "dueño" | "socio".
- *   reglas: { accion: "cid" | "libre" | (async (cuerpo, ctx) => true|string) }
+ * requireAuthModulo(reglas) → función (req, res) como requireAuth, que además pone usuario.rubik_rol = "dueño" | "socio"
+ *   (socio = cualquier participante del módulo; usuario.rubik_participante trae su rol y alcances).
+ *   reglas: { accion: [tipo, grupo, nivel] } con tipo "cid" | "libre" | (async (cuerpo, ctx) => true|string)
  *     "cid"   → cuerpo.cid tiene que ser un cliente de la sociedad
  *     "libre" → no toca datos de un cliente (ej. la lista de trabajadores para licitar)
  *     función → validación propia (ej. requerimientos por id); devuelve true o el motivo del rechazo
  */
 const admin = require("firebase-admin");
 const { esHub } = require("../acceso");
+const PA = require("./participantes");
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const CACHE_MS = 60 * 1000;
 const cacheSocio = new Map();
 
-async function esSocio(uid, db = admin.database()) {
-    if (!uid) return false;
+/** El participante del módulo (rol y alcances), o null. Caché corta: un cambio de alcances vale en ≤ 1 min. */
+async function participanteDe(uid, db = admin.database()) {
+    if (!uid) return null;
     const c = cacheSocio.get(uid);
-    if (c && c.hasta > Date.now()) return c.ok;
-    const ok = (await db.ref(`acceso/sociedad/${uid}`).once("value")).val() === true;
-    cacheSocio.set(uid, { ok, hasta: Date.now() + CACHE_MS });
-    return ok;
+    if (c && c.hasta > Date.now()) return c.p;
+    const p = PA.participante((await db.ref(`acceso/sociedad/${uid}`).once("value")).val());
+    cacheSocio.set(uid, { p, hasta: Date.now() + CACHE_MS });
+    return p;
 }
+const esSocio = async (uid, db) => !!(await participanteDe(uid, db));
 
 async function espacioCliente(cid, db = admin.database()) {
     if (!ID.test(String(cid || ""))) return null;
@@ -34,14 +39,16 @@ async function espacioCliente(cid, db = admin.database()) {
     return v === "sociedad" ? "sociedad" : "rubik";
 }
 
-/** ¿Este cuerpo lo puede pedir un socio? true o el motivo del rechazo. */
-async function permitidoSocio(reglas, cuerpo, ctx) {
+/** ¿Este cuerpo lo puede pedir este participante? true o el motivo del rechazo. */
+async function permitidoSocio(reglas, cuerpo, ctx, participante) {
     const b = cuerpo && typeof cuerpo === "object" ? cuerpo : {};
     const regla = reglas[b.accion];
     if (!regla) return "Esa acción no está habilitada en el módulo de la sociedad.";
-    if (regla === "libre") return true;
-    if (regla === "cid") return (await ctx.espacioCliente(b.cid)) === "sociedad" ? true : "Ese cliente no es de la sociedad.";
-    return regla(b, ctx);
+    const [tipo, grupo, nivel] = regla;
+    if (participante && !PA.puede(participante, grupo, nivel)) return `Tu acceso no incluye ${nivel === "editar" ? "modificar" : "ver"} ${grupo}.`;
+    if (tipo === "libre") return true;
+    if (tipo === "cid") return (await ctx.espacioCliente(b.cid)) === "sociedad" ? true : "Ese cliente no es de la sociedad.";
+    return tipo(b, ctx);
 }
 
 function requireAuthModulo(reglas, deps = {}) {
@@ -52,11 +59,13 @@ function requireAuthModulo(reglas, deps = {}) {
         try { u = await (deps.verificar || ((t) => admin.auth().verifyIdToken(t)))(h.slice(7).trim()); }
         catch (e) { res.status(401).json({ error: "ID token inválido o expirado" }); return null; }
         if (await (deps.esHub || esHub)(u.uid)) { u.rubik_rol = "dueño"; return u; }
-        if (await (deps.esSocio || esSocio)(u.uid)) {
+        const p = await (deps.participanteDe || participanteDe)(u.uid);
+        if (p) {
             const ctx = { espacioCliente: deps.espacioCliente || espacioCliente, leer: deps.leer || ((r) => admin.database().ref(r).once("value").then((s) => s.val())) };
-            const ok = await permitidoSocio(reglas, req.body, ctx);
+            const ok = await permitidoSocio(reglas, req.body, ctx, p);
             if (ok !== true) { res.status(403).json({ error: ok }); return null; }
             u.rubik_rol = "socio";
+            u.rubik_participante = p;
             return u;
         }
         res.status(403).json({ error: "Usuario sin acceso" });
@@ -77,15 +86,20 @@ const crearReqSociedad = async (b, ctx) => {
     return true;
 };
 
-// Qué puede hacer un socio en cada API (todo dentro de la sociedad).
+// Qué puede hacer un participante en cada API (todo dentro de la sociedad): accion → [tipo, grupo, nivel].
+const R = (tipo, grupo, nivel) => [tipo, grupo, nivel];
+const LIC_VER = ["listar", "ver"], LIC_EDITAR = ["crear", "guardar", "agregar_items", "cambiar_item", "quitar_item", "anular_extra",
+    "cambiar_monto", "cambiar_contratista", "aprobar", "contra_oferta", "terminar", "registrar_pago", "anular_pago", "agregar_extra", "anular"];
 const REGLAS = {
-    agente: Object.fromEntries(["adjuntar", "enviar", "reintentar", "nueva", "detener", "archivo"].map((a) => [a, "cid"])),
-    proyectos: { finanzas: "cid", cambiar_estado: "cid", cambiar_monto_cierre: "cid" },
-    compras: { registrar: async (b, ctx) => (b.categoria ? "Los gastos de funcionamiento son de Rubik." : (await ctx.espacioCliente(b.cid)) === "sociedad" ? true : "Las compras de un socio van a un proyecto de la sociedad.") },
-    licitaciones: Object.assign({ trabajadores: "libre" }, Object.fromEntries(["listar", "ver", "crear", "guardar", "agregar_items", "cambiar_item", "quitar_item", "anular_extra",
-        "cambiar_monto", "cambiar_contratista", "aprobar", "contra_oferta", "terminar", "registrar_pago", "anular_pago", "agregar_extra", "anular"].map((a) => [a, "cid"]))),
-    requerimientos: Object.assign({ crear: crearReqSociedad },
-        Object.fromEntries(["editar", "adjuntar", "anotar", "quitar", "archivo", "descartar", "reabrir"].map((a) => [a, reqDeSociedad]))),
+    agente: Object.assign({ archivo: R("cid", "cotizaciones", "ver") },
+        Object.fromEntries(["adjuntar", "enviar", "reintentar", "nueva", "detener"].map((a) => [a, R("cid", "cotizaciones", "editar")]))),
+    proyectos: { finanzas: R("cid", "finanzas", "ver"), cambiar_estado: R("cid", "proyecto", "editar"), cambiar_monto_cierre: R("cid", "finanzas", "editar") },
+    compras: { registrar: R(async (b, ctx) => (b.categoria ? "Los gastos de funcionamiento son de Rubik." : (await ctx.espacioCliente(b.cid)) === "sociedad" ? true : "Las compras de un socio van a un proyecto de la sociedad."), "compras", "editar") },
+    licitaciones: Object.assign({ trabajadores: R("libre", "licitaciones", "ver") },
+        Object.fromEntries(LIC_VER.map((a) => [a, R("cid", "licitaciones", "ver")])),
+        Object.fromEntries(LIC_EDITAR.map((a) => [a, R("cid", "licitaciones", "editar")]))),
+    requerimientos: Object.assign({ crear: R(crearReqSociedad, "requerimientos", "editar"), archivo: R(reqDeSociedad, "requerimientos", "ver") },
+        Object.fromEntries(["editar", "adjuntar", "anotar", "quitar", "descartar", "reabrir"].map((a) => [a, R(reqDeSociedad, "requerimientos", "editar")]))),
 };
 
-module.exports = { requireAuthModulo, permitidoSocio, esSocio, espacioCliente, REGLAS };
+module.exports = { requireAuthModulo, permitidoSocio, esSocio, participanteDe, espacioCliente, REGLAS };

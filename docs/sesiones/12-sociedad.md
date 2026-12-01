@@ -33,6 +33,25 @@ cronograma, producción, pagos) es del espacio de su cliente. Lógica común: `f
 - **Entrada**: los socios entran por `login.html` y van directo a `sociedad.html`. El dueño les da o quita el acceso por
   correo desde esa pantalla.
 
+## Participantes y alcances (los registra el dueño en la app)
+
+En `sociedad.html` → "Participantes del módulo", el dueño da acceso por correo y elige un **rol** o un acceso
+**personalizado** (`functions/sociedad/participantes.js`). Se guarda en `acceso/sociedad/{uid}` =
+`{activo, rol, nombre, email, alcances: {grupo: "ver" | "editar"}}` (el valor viejo `true` = socio).
+
+| Rol | Alcances |
+|---|---|
+| Socio | todo, ve y edita |
+| Operativo (taller) | ve clientes, datos del proyecto, diseños y requerimientos; edita el cronograma; **no ve costos** |
+| Solo lectura | ve todo, no edita |
+| Personalizado | cada grupo: no ve / ve / ve y edita |
+
+Grupos: `clientes`, `proyecto` (nombre, estado), `presupuesto` (APU, recargos, utilidad; **la producción y las artes
+viven dentro del presupuesto**, así que quien ve producción ve costos, hasta separarlas), `cotizaciones`, `cronograma`,
+`compras`, `licitaciones`, `finanzas` (pagos, cobros, monto de cierre, resultados), `disenos`, `requerimientos`.
+Lo hacen cumplir las reglas de la base (una regla por parte del proyecto) y las APIs (cada acción tiene su grupo y
+nivel). Un cambio de alcance vale en ≤ 1 min (caché de las APIs).
+
 ## Base de precios y facturas de socios
 
 La base es compartida y de solo lectura para los socios. Cuando un socio registra una compra/factura (`/api/compras`
