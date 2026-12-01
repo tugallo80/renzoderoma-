@@ -43,7 +43,7 @@ const VIAS = ["app", "whatsapp", "agente", "migracion"];
 /** Nodos de la base que toca este módulo (crearAlmacen los verifica en cada lectura y escritura). */
 const RUTAS = [
     /^compras(\/|$)/, /^compras_idem(\/|$)/, /^compras_facturadas(\/|$)/,
-    /^base_datos\/proveedores(\/|$)/, /^base_datos\/proveedores_alias(\/|$)/, /^base_datos\/materiales(\/|$)/, /^base_datos\/historial_cambios\/[^/]+$/,
+    /^base_datos\/proveedores(\/|$)/, /^base_datos\/proveedores_alias(\/|$)/, /^base_datos\/materiales(\/|$)/, /^base_datos\/historial_cambios\/[^/]+$/, /^base_propuestas\/[^/]+$/,
     /^proyectos\/[^/]+\/[^/]+\/(nombre|estado|monto_cierre|gasto_total|gastos_adicionales_compras|historial_compras|licitaciones)(\/|$)/,
     /^proyectos\/[^/]+$/, /^clientes$/, /^ingresos$/, /^cobros$/, /^cancheos$/,
 ];
@@ -281,9 +281,21 @@ async function registrar(almacen, b, quienCrudo) {
             comprobante: comprobante ? comprobante.url : null, compra_id: id, proyecto: proyecto ? proyecto.nombre : null, timestamp: ahora,
         };
     }
-    // precios: por proveedor siempre; el general del material, en su registro (sin crear repetidos)
+    // precios: por proveedor siempre; el general del material, en su registro (sin crear repetidos).
+    // Un SOCIO de la sociedad no cambia la base: cada precio queda como PROPUESTA que aprueba el dueño (/api/sociedad).
+    if (quien.rol === "socio") {
+        itemsConClave.forEach((it) => {
+            if (!(it.precio > 0)) return;
+            const previo = (mats || {})[it.material_clave];
+            if (previo && Number(previo.p) === Number(it.precio)) return;
+            m[`base_propuestas/${almacen.nuevaClave()}`] = { estado: "pendiente", material_clave: it.material_clave, material: it.material, unidad: it.unidad || null,
+                precio_actual: previo && previo.p != null ? Number(previo.p) : null, precio_nuevo: it.precio, nuevo: !previo,
+                proveedor: compra.proveedor_nombre, proveedor_id: pv.clave, compra_id: id, cid: proyecto ? proyecto.cid : null, pid: proyecto ? proyecto.pid : null,
+                fecha_factura: f, creado: ahora, por: { uid: quien.uid, nombre: quien.nombre } };
+        });
+    }
     itemsConClave.forEach((it) => {
-        if (!(it.precio > 0)) return;
+        if (!(it.precio > 0) || quien.rol === "socio") return;
         m[`${pBase}/materiales/${it.material_clave}`] = { precio: it.precio, und: it.unidad, fecha_act: f, compra_id: id };
         const previo = (mats || {})[it.material_clave];
         const mb = `base_datos/materiales/${it.material_clave}`;

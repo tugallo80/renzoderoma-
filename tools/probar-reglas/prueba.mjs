@@ -2,7 +2,7 @@
 // Uso: cd tools/probar-reglas && npm install && npm test
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'fs';
-import { ref, get, set, update } from 'firebase/database';
+import { ref, get, set, update, query, orderByChild, equalTo } from 'firebase/database';
 
 const env = await initializeTestEnvironment({
   projectId: 'demo-rubik',
@@ -12,12 +12,19 @@ await env.withSecurityRulesDisabled(async (c) => {
   await set(ref(c.database(), 'acceso/hub/renzo'), true);
   await set(ref(c.database(), 'proyectos/c1/p1'), { nombre: 'P', pagos: { a: { monto: 1 } }, agencia: { x: 1 } });
   await set(ref(c.database(), 'portafolio/a'), { t: 1 });
+  // módulo de socio: un cliente de la sociedad con su proyecto, y el socio leo
+  await set(ref(c.database(), 'acceso/sociedad/leo'), true);
+  await set(ref(c.database(), 'clientes/c1'), { nombre: 'Cliente de Rubik', pin_hash: 'x' });
+  await set(ref(c.database(), 'clientes/cS'), { nombre: 'Yanbal', espacio: 'sociedad' });
+  await set(ref(c.database(), 'proyectos/cS/pS'), { nombre: 'Counter', espacio: 'sociedad', presupuesto: { items: [{ desc: 'a', apu: { cs: 55, util: 50 } }] } });
+  await set(ref(c.database(), 'base_datos/materiales/MDF'), { n: 'MDF', p: 250 });
 });
 
 const hub   = env.authenticatedContext('renzo', { email: 'r@x.com' }).database();
 const otro  = env.authenticatedContext('intruso', { email: 'i@x.com' }).database();
 const anon  = env.authenticatedContext('anon1', { firebase: { sign_in_provider: 'anonymous' } }).database();
 const nadie = env.unauthenticatedContext().database();
+const socio = env.authenticatedContext('leo', { email: 'leo@x.com' }).database();
 
 const rutas = ['proyectos', 'proyectos/c1/p1/pagos', 'proyectos/c1/p1/agencia', 'proyectos/c1/p1/compras',
   'proyectos/c1/p1/licitaciones', 'clientes/c1/pin_hash', 'personal', 'supervisores/w1', 'caja_chica',
@@ -88,6 +95,38 @@ await chk('otro NO lee acceso de hub', get(ref(otro, 'acceso/hub/renzo')), false
 await chk('anónimo NO lee acceso', get(ref(anon, 'acceso')), false);
 await chk('hub update multi-ruta', update(ref(hub), { 'proyectos/c1/p1/nombre': 'Q', 'notificaciones/hub/n1': { read: true } }), true);
 await chk('hub NO lee la raíz completa', get(ref(hub)), false);
+
+// ── Módulo de socio (Sociedad Rubik × Strativa): adentro todo, afuera nada ──
+await chk('socio lista los clientes de la sociedad (consulta por espacio)', get(query(ref(socio, 'clientes'), orderByChild('espacio'), equalTo('sociedad'))), true);
+await chk('socio NO lista todos los clientes', get(ref(socio, 'clientes')), false);
+await chk('socio NO lista con otra consulta', get(query(ref(socio, 'clientes'), orderByChild('espacio'), equalTo('rubik'))), false);
+await chk('socio lee su cliente', get(ref(socio, 'clientes/cS')), true);
+await chk('socio NO lee un cliente de Rubik', get(ref(socio, 'clientes/c1')), false);
+await chk('socio crea un cliente en la sociedad', set(ref(socio, 'clientes/cN'), { nombre: 'Nuevo', espacio: 'sociedad' }), true);
+await chk('socio NO crea un cliente en Rubik', set(ref(socio, 'clientes/cR'), { nombre: 'X', espacio: 'rubik' }), false);
+await chk('socio NO crea un cliente sin espacio', set(ref(socio, 'clientes/cX'), { nombre: 'X' }), false);
+await chk('socio NO saca un cliente de la sociedad', update(ref(socio, 'clientes/cS'), { espacio: 'rubik' }), false);
+await chk('socio NO pisa un cliente de Rubik', set(ref(socio, 'clientes/c1'), { nombre: 'X', espacio: 'sociedad' }), false);
+await chk('socio lee el proyecto con el APU completo', get(ref(socio, 'proyectos/cS/pS/presupuesto')), true);
+await chk('socio edita el presupuesto del proyecto', set(ref(socio, 'proyectos/cS/pS/presupuesto/items/0/apu/util'), 40), true);
+await chk('socio escribe cronograma y producción', update(ref(socio, 'proyectos/cS/pS'), { 'gantt/items/0/nombre': 'Armado', 'produccion/x': 1 }), true);
+await chk('socio crea proyecto en su cliente', set(ref(socio, 'proyectos/cS/pN'), { nombre: 'Otro', espacio: 'sociedad' }), true);
+await chk('socio NO lee proyectos de Rubik', get(ref(socio, 'proyectos/c1/p1')), false);
+await chk('socio NO escribe proyectos de Rubik', set(ref(socio, 'proyectos/c1/p1/nombre'), 'X'), false);
+await chk('socio NO lista todos los proyectos', get(ref(socio, 'proyectos')), false);
+await chk('socio lee la base de precios', get(ref(socio, 'base_datos/materiales')), true);
+await chk('socio NO cambia la base de precios', set(ref(socio, 'base_datos/materiales/MDF/p'), 1), false);
+await chk('socio lee propuestas de precio', get(ref(socio, 'base_propuestas')), true);
+await chk('socio NO escribe propuestas (solo las Functions)', set(ref(socio, 'base_propuestas/x'), { p: 1 }), false);
+for (const r of ['personal', 'caja_chica', 'ingresos', 'compras', 'compras_facturadas', 'cobros', 'requerimientos', 'supervisores/w1', 'config_ia', 'notificaciones/hub', 'acceso/hub/renzo', 'acceso/sociedad']) {
+  await chk(`socio NO lee ${r}`, get(ref(socio, r)), false);
+}
+await chk('socio lee su acceso', get(ref(socio, 'acceso/sociedad/leo')), true);
+await chk('socio NO se da hub', set(ref(socio, 'acceso/hub/leo'), true), false);
+await chk('socio NO agrega socios', set(ref(socio, 'acceso/sociedad/otro'), true), false);
+await chk('hub sigue leyendo y escribiendo clientes', update(ref(hub, 'clientes/c1'), { nombre: 'Y' }), true);
+await chk('hub lee los clientes de la sociedad', get(ref(hub, 'clientes/cS')), true);
+await chk('otro NO lee clientes de la sociedad', get(ref(otro, 'clientes/cS')), false);
 
 console.log(`\n${ok} OK, ${mal} fallas`);
 await env.cleanup();

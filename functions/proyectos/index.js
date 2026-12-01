@@ -41,7 +41,7 @@ function crearApi({ requireAuth, applyCors }) {
         if (req.method !== "POST") return res.status(405).json({ error: "Método no permitido" });
         const usuario = await requireAuth(req, res);
         if (!usuario) return;
-        const quien = { uid: usuario.uid, rol: "dueño", nombre: usuario.name || usuario.email || null, via: "app" };
+        const quien = { uid: usuario.uid, rol: usuario.rubik_rol || "dueño", nombre: usuario.name || usuario.email || null, via: "app" };
         const r = await atender(almacenFinanzas(), req.body || {}, quien);
         res.status(r.status).json(r.cuerpo);
     });
