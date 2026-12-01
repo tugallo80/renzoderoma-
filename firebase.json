@@ -138,6 +138,13 @@
         }
       },
       {
+        "source": "/api/sociedad",
+        "function": {
+          "functionId": "sociedadApi",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/api/cobros",
         "function": {
           "functionId": "cobrosApi",

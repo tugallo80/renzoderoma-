@@ -98,6 +98,8 @@ exports.comprasApi = require("./compras").crearApi({ requireAuth, applyCors });
 exports.licitacionesApi = require("./licitaciones").crearApi({ requireAuth, applyCors });
 // Finanzas del proyecto: una sola fórmula de gasto, cobrado y utilidad (Sesión 9, Lote 2)
 exports.proyectosApi = require("./proyectos").crearApi({ requireAuth, applyCors });
+// Sociedad Rubik × Strativa: espacio propio, el dueño ve todo y los socios solo la sociedad (functions/sociedad)
+exports.sociedadApi = require("./sociedad").crearApi({ applyCors });
 exports.cobrosApi = require("./cobros").crearApi({ requireAuth, applyCors });
 exports.rendicionesApi = require("./rendiciones").crearApi({ requireAuth, applyCors });
 exports.rendirLink = require("./rendiciones/link").crearApi({ applyCors });   // mini app sin login (rendir.html)

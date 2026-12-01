@@ -179,6 +179,15 @@
         firebase.initializeApp(firebaseConfig);
     }
 
+    // Socios de la Sociedad Rubik × Strativa (no son hub): van directo a su espacio. El resto, como siempre.
+    async function destinoDe(user) {
+        try {
+            const r = await fetch('/api/sociedad', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await user.getIdToken() }, body: JSON.stringify({ accion: 'quien' }) });
+            if (r.ok && (await r.json()).rol === 'socio') return 'sociedad.html';
+        } catch (_) {}
+        return getNextUrl();
+    }
+
     // ?next=/xxx para redirigir donde el usuario quería ir
     function getNextUrl() {
         try {
@@ -242,7 +251,7 @@
             if (user && !user.isAnonymous && user.email) {
                 document.getElementById('error-msg').style.color = "#32d74b";
                 document.getElementById('error-msg').innerText = "Sesión activa detectada. Entrando...";
-                setTimeout(() => { window.location.href = getNextUrl(); }, 400);
+                destinoDe(user).then((url) => setTimeout(() => { window.location.href = url; }, 400));
             } else if (user && user.isAnonymous && !_anonSignedOut) {
                 // Limpiar sesión anónima una sola vez
                 _anonSignedOut = true;
@@ -278,8 +287,8 @@
         preSignOut
             .then(() => auth.setPersistence(tipopersistencia))
             .then(() => auth.signInWithEmailAndPassword(email, password))
-            .then(() => {
-                window.location.href = 'index.html';
+            .then(async (cred) => {
+                window.location.href = await destinoDe(cred.user);
             })
             .catch(err => {
                 let msg = 'Error al iniciar sesión.';

@@ -6,7 +6,7 @@
  * Solo lista blanca hub (requireAuth). La base /requerimientos la escribe solo esta Function (las reglas no dejan
  * escribir desde el navegador) y los archivos van a Storage requerimientos/{id}/{adjunto}/…, que lee solo el servidor.
  *
- *   crear     {cliente?, descripcion?}                → {id}
+ *   crear     {cliente?, descripcion?, espacio?, origen?} → {id, espacio}   (espacio: rubik|sociedad; sin darlo, el de su cliente)
  *   editar    {id, cliente?, descripcion?}
  *   adjuntar  {id, tipo: pdf|imagen|3d|otro, nombre, …} → {adj, meta}
  *             (imagen: datos, anotada?, anotaciones?, editor?, miniatura?, para_claude?, anotada_claude?)
@@ -27,7 +27,8 @@ const ESTADOS = ["pendiente", "asignado", "cotizado", "descartado"];
 /** Carpetas de Storage de esta Function (para crearAlmacen). */
 const ARCHIVOS = [/^requerimientos\/[^/]+\/[^/]+\/[^/]+$/];
 /** Nodos de la base que toca esta Function. */
-const RUTAS = [/^requerimientos(\/|$)/, /^requerimientos_origen\/[A-Za-z0-9]+$/, /^clientes\/[^/]+\/nombre$/, /^pdf_cola(\/|$)/];
+const RUTAS = [/^requerimientos(\/|$)/, /^requerimientos_origen\/[A-Za-z0-9]+$/, /^clientes\/[^/]+\/(nombre|espacio)$/, /^pdf_cola(\/|$)/];
+const { ESPACIOS, espacioDe } = require("../sociedad/espacio");
 const CANALES = ["whatsapp", "plataforma", "gmail", "app"];
 /** De dónde vino (Kay): canal, id del mensaje o correo (ref), quién lo mandó y asunto. Con ref, el mismo pedido no se carga dos veces. */
 function limpiarOrigen(o) {
@@ -105,6 +106,9 @@ async function crear(almacen, b, uid) {
     const cliente = await limpiarCliente(almacen, b.cliente);
     const descripcion = limpiarTexto(b.descripcion, 20000);
     const origen = limpiarOrigen(b.origen);
+    // espacio: el que se da (Kay: "sociedad" si lo trae Leonardo, Sergio o un cliente de la sociedad) o el de su cliente
+    if (b.espacio != null && !ESPACIOS.includes(b.espacio)) falla(`Espacio inválido: ${ESPACIOS.join(" o ")}.`);
+    const espacio = b.espacio || (cliente && cliente.cid ? espacioDe(await almacen.leer(`clientes/${cliente.cid}/espacio`)) : "rubik");
     let id = almacen.nuevaClave();
     const ahora = almacen.ahora();
     if (origen && origen.ref) {
@@ -117,15 +121,17 @@ async function crear(almacen, b, uid) {
             id = previo || id;   // se reservó y se cortó antes de grabar: se completa con el mismo id
         }
     }
-    await almacen.escribir(`requerimientos/${id}`, { estado: "pendiente", cliente, descripcion, titulo: titulo(descripcion, cliente), creado: ahora, actualizado: ahora, por: uid,
+    await almacen.escribir(`requerimientos/${id}`, { estado: "pendiente", espacio, cliente, descripcion, titulo: titulo(descripcion, cliente), creado: ahora, actualizado: ahora, por: uid,
         ...(origen ? { origen } : {}) });
-    return { ok: true, id };
+    return { ok: true, id, espacio };
 }
 
 async function editar(almacen, b) {
     const r = await leerReq(almacen, b.id, true);
     const cambios = { actualizado: almacen.ahora() };
     if (b.cliente !== undefined) cambios.cliente = await limpiarCliente(almacen, b.cliente);
+    if (b.espacio !== undefined) { if (!ESPACIOS.includes(b.espacio)) falla(`Espacio inválido: ${ESPACIOS.join(" o ")}.`); cambios.espacio = b.espacio; }
+    else if (cambios.cliente && cambios.cliente.cid) cambios.espacio = espacioDe(await almacen.leer(`clientes/${cambios.cliente.cid}/espacio`));
     if (b.descripcion !== undefined) cambios.descripcion = limpiarTexto(b.descripcion, 20000);
     cambios.titulo = titulo(cambios.descripcion !== undefined ? cambios.descripcion : r.descripcion, cambios.cliente !== undefined ? cambios.cliente : r.cliente);
     await almacen.actualizar(`requerimientos/${b.id}`, cambios);

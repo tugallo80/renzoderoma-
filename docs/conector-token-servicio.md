@@ -12,7 +12,8 @@ conector MCP `rubikMcp` desde la API de Anthropic, **sin login OAuth**.
   `registrar_lectura_de_archivo`, `buscar_base`, `medicion_3d`, `armar_borrador`, `ver_borrador`, `listar_requerimientos` y
   `leer_requerimiento`. **Afuera**: `aplicar_al_presupuesto`, `nueva_version` y `asignar_requerimiento` (los aplica el dueño
   en la app), y todo lo demás (crear clientes, licitaciones, estados, base de precios…). Queda registrado como
-  `servicio:oficina`. Para volver a limitarlo a ciertos clientes: `clientes: {cid: nombre}` en `SERVICIOS.oficina`
+  `servicio:oficina`. Ve los dos espacios (Rubik y la Sociedad Rubik × Strativa) y cada cliente, proyecto, requerimiento y
+  cotización trae el campo `espacio` (`rubik` | `sociedad`; `docs/sesiones/12-sociedad.md`). Para volver a limitarlo a ciertos clientes: `clientes: {cid: nombre}` en `SERVICIOS.oficina`
   (`functions/mcp/servicio.js`); hasta el 01/12 era solo STRATIVA (`-OwsVUU9wnT_iVM5jQ9S`).
 - **Cómo lo valida** (`functions/mcp/servicio.js`): lee el secreto con la cuenta de cómputo de las Functions (caché 60 s) y
   compara hashes en tiempo constante. Si el secreto no existe o está deshabilitado, el token no vale; el login normal de

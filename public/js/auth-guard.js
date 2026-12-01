@@ -36,7 +36,7 @@
             window.rubikUser = user;
             _resolve(user);
             // Botón flotante "Rubik Agente App" (Claude): solo en páginas del hub con sesión
-            if (!isExempt && !document.getElementById('rubik-claude-fab-js')) {
+            if (!isExempt && path.indexOf('/sociedad') === -1 && !document.getElementById('rubik-claude-fab-js')) {   // los socios no usan el hub
                 var sc = document.createElement('script');
                 sc.id = 'rubik-claude-fab-js'; sc.src = '/js/claude-flotante.js?v=4'; sc.defer = true;
                 document.head.appendChild(sc);
