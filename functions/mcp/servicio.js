@@ -1,7 +1,8 @@
 /**
  * Token de SERVICIO del conector MCP (sin login): para la oficina de agentes (tugallo80/oficina-rubik, función `pedido`),
- * que llama al conector desde la API de Anthropic. Limitado a las herramientas de cotización y requerimientos, y SOLO al
- * cliente STRATIVA. Docs: docs/integracion-oficina.md.
+ * que llama al conector desde la API de Anthropic. Ve y cotiza en TODOS los clientes, pero solo deja BORRADORES: sin
+ * aplicar_al_presupuesto, nueva_version ni asignar_requerimiento (eso lo hace el dueño en la app; decisión del 01/12).
+ * Docs: docs/conector-token-servicio.md.
  *
  * Formato: `Authorization: Bearer rbk_svc_<43 caracteres base64url>`. El valor vive SOLO en Secret Manager de
  * rubik-bolivia, secreto `RUBIK_MCP_TOKEN` (versión `latest`); nunca en el repo ni en la base. Se lee en cada instancia con
@@ -23,9 +24,9 @@ const SERVICIOS = {
         herramientas: [
             "listar_clientes", "listar_proyectos", "crear_proyecto", "abrir_cotizacion", "registrar_mensaje_del_dueno",
             "registrar_lectura_de_archivo", "buscar_base", "medicion_3d", "armar_borrador", "ver_borrador",
-            "aplicar_al_presupuesto", "nueva_version", "listar_requerimientos", "leer_requerimiento", "asignar_requerimiento",
+            "listar_requerimientos", "leer_requerimiento",
         ],
-        clientes: { "-OwsVUU9wnT_iVM5jQ9S": "STRATIVA" },
+        clientes: null,   // null = todos los clientes; un objeto {cid: nombre} lo limita a esos
     },
 };
 
@@ -71,6 +72,7 @@ const err = (t) => ({ content: [{ type: "text", text: t }], isError: true });
 
 /** El cliente de un requerimiento es de los permitidos (por id, o por nombre si todavía no está en la app). */
 function clientePermitido(svc, cliente) {
+    if (!svc.clientes) return true;
     if (!cliente) return false;
     if (cliente.cid && svc.clientes[cliente.cid]) return true;
     const nom = sinAcentos(cliente.nombre || cliente.empresa);
@@ -85,6 +87,7 @@ function acotarHerramientas(H, svc) {
     const llamar = async (almacen, uid, nombre, entrada) => {
         if (!permitidas.has(nombre)) return err(`La herramienta ${nombre} no está habilitada para este acceso.`);
         const e = entrada && typeof entrada === "object" && !Array.isArray(entrada) ? entrada : {};
+        if (!svc.clientes) return H.llamar(almacen, uid, nombre, e);   // todos los clientes: solo la lista blanca de herramientas
         const nombres = Object.values(svc.clientes).join(", ");
         if (nombre === "listar_clientes") {
             return { content: [{ type: "text", text: JSON.stringify({ encontrados: Object.keys(svc.clientes).length,
