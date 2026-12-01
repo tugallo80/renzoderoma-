@@ -409,6 +409,22 @@ async function rendiciones(accion, params) {
 }
 
 // ── Avisos de Rubik para el dueño por WhatsApp (functions/avisos) ──
+// ── Envíos de Kay pedidos por el conector (functions/envios): el archivo, el resultado y el registro ──
+async function envios(accion, params) {
+    const admin = require("firebase-admin");
+    const ENV = require("./envios");
+    const { crearAlmacen } = require("./agente/almacen");
+    const al = crearAlmacen(admin, ENV.RUTAS);
+    try {
+        if (accion === "archivo") return Object.assign({ error: false }, await ENV.archivoDe(al, params || {}, ENV.depsReales(admin)));
+        if (accion === "resultado") return Object.assign({ error: false }, await ENV.resultado(al, params || {}));
+        return Object.assign({ error: false }, await ENV.registro(al, params || {}));
+    } catch (e) {
+        if (e && e.status) return { error: true, texto: e.message };
+        throw e;
+    }
+}
+
 async function avisos(accion, params) {
     const A = require("./avisos");
     const admin = require("firebase-admin");
@@ -596,6 +612,24 @@ const ACCIONES = {
             + "Tipos: rendicion_por_aprobar (datos: worker_id, nombre, gasto_id, monto, concepto, proyecto, cid, pid, con_recibo, con_factura). "
             + "Mandale el texto al dueño, y con su respuesta usá rendicion_aprobar / rendicion_rechazar (worker_id + id = gasto_id). Después, avisos_confirmar.",
         ejecutar: async (p) => avisos("pendientes", p),
+    },
+    envio_archivo: {
+        soloLectura: true,
+        descripcion: "Archivo de un envío pedido por el conector (avisos enviar_whatsapp / enviar_mail) { id: envio_id } → { nombre, mime, bytes, base64 }. "
+            + "Sale del bucket privado gs://rubik-bolivia-oficina (lo lee Rubik); nunca de un link externo.",
+        ejecutar: (p) => envios("archivo", p),
+    },
+    envio_resultado: {
+        soloLectura: false,
+        descripcion: "Resultado de un envío por WhatsApp o mail que pidió el conector { id: envio_id, estado: enviado|fallo, detalle? }. "
+            + "Avisos enviar_whatsapp / enviar_mail: Kay manda {datos.mensaje} (y el archivo de envio_archivo si hay) desde su número o su correo a "
+            + "{datos.destino}; el usuario YA lo confirmó en la oficina. Después, envio_resultado y avisos_confirmar.",
+        ejecutar: (p) => envios("resultado", p),
+    },
+    envios_registro: {
+        soloLectura: true,
+        descripcion: "Registro de envíos pedidos por el conector (quién pidió, a quién, qué, cuándo y estado) { limite? }.",
+        ejecutar: (p) => envios("registro", p),
     },
     avisos_confirmar: {
         soloLectura: false,

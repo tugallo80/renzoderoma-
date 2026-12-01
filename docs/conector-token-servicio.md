@@ -9,8 +9,8 @@ conector MCP `rubikMcp` desde la API de Anthropic, **sin login OAuth**.
 - **URL**: `https://us-central1-rubik-bolivia.cloudfunctions.net/rubikMcp/mcp` (o `https://rubikbolivia.com/mcp`).
 - **Qué puede** (desde el 01/12): ve y cotiza en **todos los clientes**, pero solo deja **borradores**. Herramientas:
   `listar_clientes`, `listar_proyectos`, `crear_proyecto`, `abrir_cotizacion`, `registrar_mensaje_del_dueno`,
-  `registrar_lectura_de_archivo`, `buscar_base`, `medicion_3d`, `armar_borrador`, `ver_borrador`, `listar_requerimientos` y
-  `leer_requerimiento`. **Afuera**: `aplicar_al_presupuesto`, `nueva_version` y `asignar_requerimiento` (los aplica el dueño
+  `registrar_lectura_de_archivo`, `buscar_base`, `medicion_3d`, `armar_borrador`, `ver_borrador`, `listar_requerimientos`,
+  `leer_requerimiento`, y los envíos de Kay `enviar_por_whatsapp` y `enviar_por_mail` (`docs/envios-kay.md`). **Afuera**: `aplicar_al_presupuesto`, `nueva_version` y `asignar_requerimiento` (los aplica el dueño
   en la app), y todo lo demás (crear clientes, licitaciones, estados, base de precios…). Queda registrado como
   `servicio:oficina`. Ve los dos espacios (Rubik y la Sociedad Rubik × Strativa) y cada cliente, proyecto, requerimiento y
   cotización trae el campo `espacio` (`rubik` | `sociedad`; `docs/sesiones/12-sociedad.md`). Para volver a limitarlo a ciertos clientes: `clientes: {cid: nombre}` en `SERVICIOS.oficina`
