@@ -161,7 +161,7 @@ module.exports = function crear({ falla, proyecto, acotar, RUTAS }) {
                     .map((k) => {
                         const r = todos[k], adj = r.adjuntos || {}, tipos = {};
                         Object.keys(adj).forEach((x) => { const t = adj[x] && adj[x].tipo; if (t) tipos[t] = (tipos[t] || 0) + 1; });
-                        return { id: k, titulo: r.titulo, estado: r.estado || "pendiente", cliente: r.cliente || undefined, adjuntos: tipos,
+                        return { id: k, titulo: r.titulo, estado: r.estado || "pendiente", espacio: r.espacio || "rubik", cliente: r.cliente || undefined, adjuntos: tipos,
                             asignado: r.pid ? { cid: r.cid, pid: r.pid, proyecto: r.proyecto_nombre, conv: r.conv } : undefined, actualizado: fecha(r.actualizado) };
                     });
                 return { estado: est, requerimientos: res, siguiente: res.length ? "leer_requerimiento {id}" : undefined };
@@ -185,7 +185,7 @@ module.exports = function crear({ falla, proyecto, acotar, RUTAS }) {
                 const adj = r.adjuntos || {};
                 const claves = ordenados(adj);
                 const datos = {
-                    id: e.id, titulo: r.titulo, estado: r.estado || "pendiente", cliente: r.cliente || null,
+                    id: e.id, titulo: r.titulo, estado: r.estado || "pendiente", espacio: r.espacio || "rubik", cliente: r.cliente || null,
                     descripcion: r.descripcion || "", creado: fecha(r.creado),
                     asignado: r.pid ? { cid: r.cid, pid: r.pid, proyecto: r.proyecto_nombre, conv: r.conv, adjuntos_en_proyecto: r.adjuntos_proyecto || undefined } : undefined,
                     adjuntos: claves.map((k, i) => resumenAdjunto(k, adj[k], i + 1, citaDe(mapa, k) ? `cota_plano:${citaDe(mapa, k)}` : null)),

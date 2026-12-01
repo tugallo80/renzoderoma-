@@ -1,0 +1,1 @@
+{ "name": "probar-sociedad", "private": true, "type": "module", "scripts": { "test": "node probar.mjs" } }

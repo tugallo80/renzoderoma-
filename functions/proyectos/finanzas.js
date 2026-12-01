@@ -35,12 +35,16 @@ function venta(p) {
 }
 
 /** Nodos que lee (para crearAlmacen). */
-const RUTAS = [/^proyectos\/[^/]+\/[^/]+(\/|$)/, /^caja_chica$/, /^supervisores$/, /^ingresos$/];
+const RUTAS = [/^proyectos\/[^/]+\/[^/]+(\/|$)/, /^clientes\/[^/]+\/espacio$/, /^caja_chica$/, /^supervisores$/, /^ingresos$/];
+const { espacioDe } = require("../sociedad/espacio");
+
+const leerEsp = (almacen, r) => almacen.leer(r).catch(() => null);
 
 async function calcular(almacen, cid, pid) {
     if (!ID.test(String(cid || "")) || !ID.test(String(pid || ""))) throw Object.assign(new Error("Proyecto inválido."), { status: 400 });
     const base = `proyectos/${cid}/${pid}`;
     const leer = (r) => almacen.leer(r).catch(() => null);
+    const [espP, espC] = await Promise.all([leerEsp(almacen, `proyectos/${cid}/${pid}/espacio`), leerEsp(almacen, `clientes/${cid}/espacio`)]);
     const [nombre, pres, extras, lics, hist, adic, cierre, pagos, gt, cajas, sups, ingresos] = await Promise.all([
         leer(`${base}/nombre`), leer(`${base}/presupuesto`), leer(`${base}/extras`), leer(`${base}/licitaciones`), leer(`${base}/historial_compras`),
         leer(`${base}/gastos_adicionales_compras`), leer(`${base}/monto_cierre`), leer(`${base}/pagos`), leer(`${base}/gasto_total`),
@@ -100,7 +104,7 @@ async function calcular(almacen, cid, pid) {
     const cobradoIngresos = sumar(ing.filter((i) => i.estado_cobro === "cobrado"), (i) => i.monto);
 
     return {
-        proyecto: { cid, pid, nombre },
+        proyecto: { cid, pid, nombre, espacio: espacioDe(espP, espC) },   // rubik | sociedad: base para resultados separados
         venta: v,
         gasto: {
             compras, compras_adicionales: adicionales, caja_chica: cajaGastada, caja_chica_pendiente: r2(cajaPendiente),

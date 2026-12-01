@@ -173,7 +173,7 @@ async function cotizarRequerimiento(params) {
     if (!cid) {
         const nombre = String(params.cliente_nombre || (req.cliente && req.cliente.nombre) || "").trim();
         if (!nombre) return { error: true, texto: "El requerimiento no tiene cliente: decime de qué cliente es." };
-        const c = await herramienta("crear_cliente", { nombre });
+        const c = await herramienta("crear_cliente", { nombre, espacio: req.espacio === "sociedad" ? "sociedad" : "rubik" });   // el cliente nuevo queda en el espacio del pedido
         cid = c.cid || (c.ya_existe && c.ya_existe.cid);
     }
     if (!pid) {
@@ -359,6 +359,7 @@ async function requerimientosPendientes() {
             const r = todos[k];
             return {
                 id: k,
+                espacio: r.espacio || "rubik",
                 titulo: r.titulo || null,
                 cliente: (r.cliente && (r.cliente.nombre || r.cliente.empresa)) || null,
                 descripcion: String(r.descripcion || "").slice(0, 300) || null,
@@ -452,7 +453,7 @@ const ACCIONES = {
     requerimiento: {
         soloLectura: false,
         descripcion: "Crea, edita o adjunta (pdf/imagen) un requerimiento, con la API de la app { accion, ... }. "
-            + "crear { cliente?: {cid} | {nombre}, descripcion, origen?: {canal: whatsapp|plataforma|gmail, ref (id del mensaje o del correo), remitente?, asunto?} } → { id, repetido? } "
+            + "crear { cliente?: {cid} | {nombre}, descripcion, espacio?: rubik|sociedad (SOCIEDAD Rubik × Strativa si lo manda Leonardo o Sergio o es un cliente de la sociedad; sin darlo, el de su cliente), origen?: {canal: whatsapp|plataforma|gmail, ref (id del mensaje o del correo), remitente?, asunto?} } → { id, repetido? } "
             + "(con origen.ref, el mismo mensaje/correo no crea otro: devuelve el que ya está). "
             + "adjuntar { id, tipo: pdf|imagen, nombre, datos (base64), ref? (id del archivo: media de WhatsApp o adjunto de Gmail; no se sube dos veces) }.",
         ejecutar: requerimiento,

@@ -10,6 +10,7 @@
  * - Lo que el dueño dice en el chat de Claude vale como origen "dueño:<id>" solo si se registró con
  *   registrar_mensaje_del_dueno (queda en la conversación de la app, como si lo hubiera escrito ahí).
  */
+const ESP = require("../sociedad/espacio");   // espacio: "rubik" | "sociedad" (Sociedad Rubik × Strativa)
 const AG = require("../agente/herramientas");
 const B = require("../agente/compartido/agente-borrador.js");
 const N = require("../agente/compartido/agente-nucleo.js");
@@ -147,16 +148,16 @@ const HERRAMIENTAS = [
         def: {
             name: "listar_clientes",
             title: "Listar clientes",
-            description: "Lista los clientes de Rubik (id, nombre, rubro). Filtrá por texto (sin acentos). Para trabajar con un cliente usá su id en listar_proyectos.",
-            inputSchema: { type: "object", properties: { texto: { type: "string", description: "Opcional: parte del nombre o del rubro." }, limite: { type: "integer", description: "Por defecto 50, máximo 200." } } },
+            description: "Lista los clientes (id, nombre, rubro y espacio: \"rubik\" = clientes del taller, \"sociedad\" = clientes de la Sociedad Rubik × Strativa). Filtrá por texto (sin acentos) o por espacio. Para trabajar con un cliente usá su id en listar_proyectos.",
+            inputSchema: { type: "object", properties: { texto: { type: "string", description: "Opcional: parte del nombre o del rubro." }, espacio: { type: "string", enum: ESP.ESPACIOS, description: "Opcional: solo los de ese espacio." }, limite: { type: "integer", description: "Por defecto 50, máximo 200." } } },
             annotations: { readOnlyHint: true },
         },
         async correr(almacen, uid, e) {
             const todos = (await acotar(almacen, RUTAS.clientes()).leer("clientes")) || {};
             const q = norm(e.texto);
             const res = Object.keys(todos).filter((k) => todos[k] && typeof todos[k] === "object")
-                .map((k) => ({ cid: k, nombre: todos[k].nombre || "(sin nombre)", rubro: todos[k].rubro || undefined }))
-                .filter((c) => !q || norm(`${c.nombre} ${c.rubro || ""}`).includes(q))
+                .map((k) => ({ cid: k, nombre: todos[k].nombre || "(sin nombre)", rubro: todos[k].rubro || undefined, espacio: ESP.espacioDe(todos[k]), es_socio: todos[k].es_socio === true || undefined }))
+                .filter((c) => (!q || norm(`${c.nombre} ${c.rubro || ""}`).includes(q)) && (!e.espacio || c.espacio === e.espacio))
                 .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
             const lim = Math.min(Math.max(parseInt(e.limite || 50, 10) || 50, 1), 200);
             return { encontrados: res.length, clientes: res.slice(0, lim) };
@@ -172,6 +173,7 @@ const HERRAMIENTAS = [
                 properties: {
                     nombre: { type: "string", maxLength: 120 }, rubro: { type: "string", maxLength: 120 },
                     wsp: { type: "string", maxLength: 40, description: "WhatsApp, si el dueño lo dio." }, email: { type: "string", maxLength: 120 },
+                    espacio: { type: "string", enum: ESP.ESPACIOS, description: "\"sociedad\" si es un cliente de la Sociedad Rubik × Strativa (lo traen Leonardo o Sergio); por defecto \"rubik\"." },
                     forzar: { type: "boolean" },
                 },
                 required: ["nombre"],
@@ -187,8 +189,8 @@ const HERRAMIENTAS = [
             const igual = Object.keys(todos).find((k) => todos[k] && norm(todos[k].nombre) === norm(nombre));
             if (igual && !e.forzar) return { creado: false, ya_existe: { cid: igual, nombre: todos[igual].nombre }, aviso: "Ya hay un cliente con ese nombre: usá ese cid. Si el dueño confirma que es otro, repetí con forzar: true." };
             const ahora = new Date(almacen.ahora()).toISOString();
-            const cid = await al.agregar("clientes", { nombre, rubro: String(e.rubro || "").trim(), wsp: String(e.wsp || "").trim(), email: String(e.email || "").trim(), logo: "", cover: "", fecha_creacion: ahora, fecha_mod: ahora, creado_por: e.registrado_por && e.registrado_por.via === "whatsapp" ? "kay" : "claude" });
-            return { creado: true, cid, nombre };
+            const cid = await al.agregar("clientes", { espacio: ESP.valido(e.espacio) || "rubik", nombre, rubro: String(e.rubro || "").trim(), wsp: String(e.wsp || "").trim(), email: String(e.email || "").trim(), logo: "", cover: "", fecha_creacion: ahora, fecha_mod: ahora, creado_por: e.registrado_por && e.registrado_por.via === "whatsapp" ? "kay" : "claude" });
+            return { creado: true, cid, nombre, espacio: ESP.valido(e.espacio) || "rubik" };
         },
     },
     {
@@ -210,12 +212,12 @@ const HERRAMIENTAS = [
             const res = Object.keys(ps).filter((k) => ps[k] && typeof ps[k] === "object").map((k) => {
                 const p = ps[k], pres = p.presupuesto || {};
                 const ag = p.agente || {};
-                return Object.assign({ pid: k, nombre: p.nombre || "(sin nombre)", estado: typeof p.estado === "string" ? p.estado : "planificacion",
+                return Object.assign({ pid: k, nombre: p.nombre || "(sin nombre)", espacio: ESP.espacioDe(p, cli), estado: typeof p.estado === "string" ? p.estado : "planificacion",
                     mes: String(p.fecha_creacion || "").slice(0, 7) || undefined, tipo: p.tipo || undefined, archivado: p.archivado === true || undefined },
                 totalItems(pres.items), { cotizaciones_agente: Object.keys(ag.conversaciones_meta || {}).length || undefined });
             }).filter((p) => (e.incluir_archivados === true || !p.archivado) && (!e.estado || p.estado === e.estado) && (!q || norm(p.nombre).includes(q)))
                 .sort((a, b) => String(b.mes || "").localeCompare(String(a.mes || "")));
-            return { cliente: cli.nombre, proyectos: res };
+            return { cliente: cli.nombre, espacio: ESP.espacioDe(cli), proyectos: res };
         },
     },
     {
@@ -239,7 +241,8 @@ const HERRAMIENTAS = [
         async correr(almacen, uid, e) {
             if (!ID.test(String(e.cid || ""))) falla("cid inválido");
             const al = acotar(almacen, RUTAS.proyectos(e.cid));
-            if (!(await al.leer(`clientes/${e.cid}`))) falla(`no existe el cliente ${e.cid}`);
+            const cliP = await al.leer(`clientes/${e.cid}`);
+            if (!cliP) falla(`no existe el cliente ${e.cid}`);
             const nombre = String(e.nombre).trim();
             if (nombre.length < 2) falla("nombre muy corto");
             if (e.mes && !/^\d{4}-(0[1-9]|1[0-2])$/.test(e.mes)) falla("mes: AAAA-MM");
@@ -247,10 +250,10 @@ const HERRAMIENTAS = [
             const igual = Object.keys(ps).find((k) => ps[k] && norm(ps[k].nombre) === norm(nombre));
             if (igual && !e.forzar) return { creado: false, ya_existe: { pid: igual, nombre: ps[igual].nombre, estado: ps[igual].estado }, aviso: "Ya hay un proyecto con ese nombre en este cliente: usá ese pid. Si es otro, repetí con forzar: true." };
             const fecha = e.mes ? `${e.mes}-01T00:00:00.000Z` : new Date(almacen.ahora()).toISOString();
-            const datos = { nombre, estado: e.estado || "cotizacion", fecha_creacion: fecha, orden: Object.keys(ps).length };
+            const datos = { nombre, espacio: ESP.espacioDe(cliP), estado: e.estado || "cotizacion", fecha_creacion: fecha, orden: Object.keys(ps).length };
             if (e.agencia) datos.tipo = "agencia";
             const pid = await al.agregar(`proyectos/${e.cid}`, datos);
-            return { creado: true, cid: e.cid, pid, nombre, estado: datos.estado, siguiente: "abrir_cotizacion para empezar a cotizar en este proyecto" };
+            return { creado: true, cid: e.cid, pid, nombre, espacio: datos.espacio, estado: datos.estado, siguiente: "abrir_cotizacion para empezar a cotizar en este proyecto" };
         },
     },
     {
@@ -307,13 +310,14 @@ const HERRAMIENTAS = [
             const actual = await al.leer(`${raiz}/actual`);
             const dia = (ms) => (ms ? new Date(ms - 4 * 3600 * 1000).toISOString().slice(0, 10) : undefined);
             const salida = [];
+            const espProy = await ESP.espacioProyecto(almacen, e.cid, e.pid);
             for (const conv of Object.keys(metas)) {
                 if (!ID.test(conv)) continue;
                 const m = metas[conv] || {};
                 const RC = R.raizConv(e.cid, e.pid, conv);
                 const b = await al.leer(`${RC}/borrador`);
                 const costo = await al.leer(`${RC}/costos/total`).catch(() => null);
-                const o = { conv, titulo: m.titulo || "(sin título)", creada: dia(m.creada), origen: m.origen === "claude" ? "Claude" : "app", abierta_en_la_app: actual === conv || undefined };
+                const o = { conv, titulo: m.titulo || "(sin título)", espacio: ESP.espacioDe(m, espProy), creada: dia(m.creada), origen: m.origen === "claude" ? "Claude" : "app", abierta_en_la_app: actual === conv || undefined };
                 if (m.basada_en) o.basada_en = m.basada_en;
                 if (costo && (costo.usd || costo.usd === 0)) o.costo_api_usd = r2(costo.usd);
                 if (b) {
@@ -357,7 +361,7 @@ const HERRAMIENTAS = [
             } else {
                 try { conv = (await API.nuevaConversacion(al, { cid: e.cid, pid: e.pid })).conv; } catch (err) { falla(err.message); }
                 nueva = true;
-                await al.actualizar(`${raiz}/conversaciones_meta/${conv}`, { origen: "claude", ...(e.titulo ? { titulo: String(e.titulo).slice(0, 60), titulo_auto: false } : { titulo: "Cotización desde Claude" }) });
+                await al.actualizar(`${raiz}/conversaciones_meta/${conv}`, { origen: "claude", espacio: await ESP.espacioProyecto(almacen, e.cid, e.pid), ...(e.titulo ? { titulo: String(e.titulo).slice(0, 60), titulo_auto: false } : { titulo: "Cotización desde Claude" }) });
             }
             const adj = (await al.leer(`${raiz}/adjuntos`)) || {};
             const adjuntos = Object.keys(adj).sort().map((id, i) => {
@@ -368,7 +372,7 @@ const HERRAMIENTAS = [
                 if (a.anotaciones) o.cotas_del_dueno = `origen dueño:${id}`;
                 return o;
             });
-            const salida = { conv, nueva, proyecto: nombre, cid: e.cid, pid: e.pid, adjuntos };
+            const salida = { conv, nueva, proyecto: nombre, cid: e.cid, pid: e.pid, espacio: await ESP.espacioProyecto(almacen, e.cid, e.pid), adjuntos };
             if (foco) salida.item_en_foco = foco;
             if (nueva) salida.contexto = await API.textoInicial(al, e.cid, e.pid);
             else {
@@ -516,7 +520,7 @@ const HERRAMIENTAS = [
             if (Object.keys(delDueno).length) await al.actualizar(`${RC}/conversacion/mensajes`, delDueno);
             await al.agregar(`${RC}/conversacion/mensajes`, { rol: "aviso", fecha: al.ahora(), texto: `📄 «${titulo}»: copia del borrador v${versionBase} de otra conversación, hecha desde Claude. Al aplicarla, sus ítems entran aparte.` });
             await al.escribir(`${RC}/borrador`, JSON.parse(JSON.stringify(nb)));
-            await al.actualizar(`${raiz}/conversaciones_meta/${conv}`, { titulo, titulo_auto: false, origen: "claude", basada_en: e.conv, version_base: versionBase });
+            await al.actualizar(`${raiz}/conversaciones_meta/${conv}`, { titulo, titulo_auto: false, origen: "claude", basada_en: e.conv, version_base: versionBase, espacio: await ESP.espacioProyecto(almacen, e.cid, e.pid) });
             return { conv, titulo, basada_en: e.conv, version_base: versionBase, borrador: B.resumen(nb),
                 siguiente: "Usá esta conv en el resto del chat. Ajustá con armar_borrador (los ids de ítems son nuevos: están en el borrador). Cuando el dueño diga \"aplicalo\", aplicar_al_presupuesto y después proponé apagar los ítems de la versión anterior (proponer_apagar_items)." };
         },

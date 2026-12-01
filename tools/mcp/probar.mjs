@@ -964,9 +964,20 @@ prueba('token de servicio (oficina): formato, secreto, 12 herramientas sin aplic
     for (const n of ['aplicar_al_presupuesto', 'nueva_version', 'asignar_requerimiento', 'crear_cliente', 'cambiar_estado_proyecto', 'guardar_en_base']) {
         assert.ok(!nombres.includes(n), n); assert.ok((await ll(T, n, { cid: STR, pid: 'pS' })).error, n);
     }
-    assert.ok((await ll(T, 'listar_clientes', {})).json.clientes.length >= 2, 've todos los clientes');
+    ent.almacen.datos.clientes[STR].espacio = 'sociedad';
+    const lc = (await ll(T, 'listar_clientes', {})).json.clientes;
+    assert.ok(lc.length >= 2, 've todos los clientes (los dos espacios)');
+    assert.equal(lc.find((c) => c.cid === STR).espacio, 'sociedad'); assert.equal(lc.find((c) => c.cid === 'cliDemo').espacio, 'rubik');
+    assert.deepEqual((await ll(T, 'listar_clientes', { espacio: 'sociedad' })).json.clientes.map((c) => c.cid), [STR]);
+    const lpS = (await ll(T, 'listar_proyectos', { cid: STR })).json;
+    assert.equal(lpS.espacio, 'sociedad'); assert.equal(lpS.proyectos[0].espacio, 'sociedad', 'el proyecto hereda del cliente');
+    const np = (await ll(T, 'crear_proyecto', { cid: STR, nombre: 'Counter Yanbal' })).json;
+    assert.equal(np.espacio, 'sociedad'); assert.equal(ent.almacen.datos.proyectos[STR][np.pid].espacio, 'sociedad');
+    const ab = (await ll(T, 'abrir_cotizacion', { cid: STR, pid: np.pid })).json;
+    assert.equal(ab.espacio, 'sociedad'); assert.equal(ent.almacen.datos.proyectos[STR][np.pid].agente.conversaciones_meta[ab.conv].espacio, 'sociedad');
     assert.equal((await ll(T, 'listar_proyectos', { cid: 'cliDemo' })).error, false, 'cotiza en cualquier cliente');
     assert.deepEqual((await ll(T, 'listar_requerimientos', {})).json.requerimientos.map((r) => r.id).sort(), ['rN', 'rO', 'rS']);
+    assert.ok((await ll(T, 'listar_requerimientos', {})).json.requerimientos.every((r) => r.espacio), 'devuelve el espacio');
     assert.equal((await ll(T, 'leer_requerimiento', { id: 'rO', sin_imagenes: true })).error, false);
     // con una lista de clientes (por si se vuelve a limitar)
     const T2 = SV.acotarHerramientas(H, { ...svc, clientes: { [STR]: 'STRATIVA' } });

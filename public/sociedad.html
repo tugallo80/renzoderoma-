@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Sociedad Rubik × Strativa</title>
+    <script src="https://unpkg.com/@phosphor-icons/web" defer></script>
+    <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-auth-compat.js"></script>
+    <script>
+        window._rubikFirebaseConfig = window._rubikFirebaseConfig || {
+            apiKey: "AIzaSyDXYlofy31cDP14xVAVxWo_7TqXdSgsIjA",
+            authDomain: "rubik-bolivia.firebaseapp.com",
+            databaseURL: "https://rubik-bolivia-default-rtdb.firebaseio.com",
+            projectId: "rubik-bolivia",
+            storageBucket: "rubik-bolivia.firebasestorage.app",
+            messagingSenderId: "4153087958",
+            appId: "1:4153087958:web:cf2dd16106580ed6437677"
+        };
+        if (!firebase.apps.length) firebase.initializeApp(window._rubikFirebaseConfig);
+    </script>
+    <script src="/js/auth-guard.js?v=4"></script>
+    <style>
+        :root { --bg: #f4f4f7; --card: #fff; --text: #1a1a1a; --blue: #007aff; --green: #34c759; --red: #ff3b30; --orange: #ff9500; --purple: #af52de; --gray: #8e8e93; --border: #d1d1d6; }
+        @media (prefers-color-scheme: dark) { :root { --bg: #000; --card: #1c1c1e; --text: #fff; --border: #333; } }
+        * { box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 16px; padding-bottom: 80px; }
+        .nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 10px; }
+        .btn-nav { background: var(--card); border: 1px solid var(--border); padding: 8px 14px; border-radius: 20px; font-weight: 700; color: var(--blue); cursor: pointer; display: flex; align-items: center; gap: 6px; text-decoration: none; font-size: 14px; }
+        h1 { font-size: 24px; font-weight: 900; margin: 0 0 4px; letter-spacing: -.5px; }
+        h2 { font-size: 15px; font-weight: 900; margin: 22px 0 8px; text-transform: uppercase; letter-spacing: .3px; color: var(--gray); }
+        .sub { color: var(--gray); font-size: 13px; margin-bottom: 14px; line-height: 1.4; }
+        .rol { display: inline-block; font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 8px; background: rgba(175,82,222,.15); color: var(--purple); text-transform: uppercase; }
+        .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; margin-bottom: 8px; }
+        .fila { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+        .t { font-weight: 800; font-size: 15px; }
+        .m { color: var(--gray); font-size: 12px; margin-top: 3px; }
+        .total { font-weight: 800; white-space: nowrap; }
+        .chip { font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); text-transform: uppercase; }
+        .vacio { color: var(--gray); font-size: 13px; padding: 14px; text-align: center; border: 1px dashed var(--border); border-radius: 12px; }
+        .admin { background: var(--card); border: 1px solid var(--purple); border-radius: 14px; padding: 14px; margin-top: 22px; }
+        .admin button, .admin input { font: inherit; font-size: 14px; }
+        .btn { background: var(--purple); color: #fff; border: none; border-radius: 10px; padding: 10px 14px; font-weight: 800; cursor: pointer; }
+        .btn.gris { background: var(--gray); }
+        .inp { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); margin: 6px 0; }
+        .msg { font-size: 13px; margin-top: 8px; line-height: 1.4; }
+        a.lnk { color: inherit; text-decoration: none; display: block; }
+    </style>
+</head>
+<body>
+    <div class="nav">
+        <a class="btn-nav" id="volver" href="index.html"><i class="ph-bold ph-caret-left"></i> Hub</a>
+        <button class="btn-nav" onclick="salir()"><i class="ph-bold ph-sign-out"></i> Salir</button>
+    </div>
+    <h1>Sociedad Rubik × Strativa</h1>
+    <div class="sub">Clientes, proyectos, requerimientos y cotizaciones de la sociedad. El taller de Rubik produce para la sociedad igual que para sus propios clientes. <span class="rol" id="rol">…</span></div>
+
+    <div id="contenido"><div class="vacio">Cargando…</div></div>
+
+    <div class="admin" id="admin" style="display:none">
+        <div class="t">Administración (solo el dueño)</div>
+        <div id="migrar"></div>
+        <div style="margin-top:14px" class="t">Socios con acceso</div>
+        <div class="m">Ven solo la sociedad. Si la cuenta es nueva, entran a rubikbolivia.com con su correo y tocan «¿Olvidaste tu contraseña?».</div>
+        <div id="socios" class="m"></div>
+        <input class="inp" id="email-socio" type="email" placeholder="correo del socio">
+        <button class="btn" onclick="agregarSocio()">Dar acceso</button>
+        <div class="msg" id="msg-socio"></div>
+    </div>
+
+<script>
+const fM = (n) => (Number(n) || 0).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function api(cuerpo) {
+    const u = firebase.auth().currentUser;
+    const r = await fetch('/api/sociedad', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await u.getIdToken() }, body: JSON.stringify(cuerpo) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || ('Error ' + r.status));
+    return j;
+}
+function salir() { firebase.auth().signOut().then(() => { location.href = 'login.html'; }); }
+
+async function cargar() {
+    const c = document.getElementById('contenido');
+    let d;
+    try { d = await api({ accion: 'resumen' }); }
+    catch (e) { c.innerHTML = '<div class="vacio">' + esc(e.message) + '</div>'; return; }
+    const dueno = d.rol === 'dueño';
+    document.getElementById('rol').textContent = dueno ? 'dueño · ves todo' : 'socio';
+    if (!dueno) document.getElementById('volver').style.display = 'none';
+    let h = '<h2>Clientes de la sociedad (' + d.clientes.length + ')</h2>';
+    h += d.clientes.length ? d.clientes.map((x) => '<div class="card"><div class="fila"><div><div class="t">' + esc(x.nombre) + (x.es_socio ? ' <span class="chip">socio</span>' : '') + '</div><div class="m">' + esc(x.rubro || '') + (x.rubro ? ' · ' : '') + x.proyectos + ' proyecto(s)</div></div></div></div>').join('')
+        : '<div class="vacio">Todavía no hay clientes en la sociedad.</div>';
+    h += '<h2>Proyectos (' + d.proyectos.length + ')</h2>';
+    h += d.proyectos.length ? d.proyectos.map((p) => {
+        const card = '<div class="card"><div class="fila"><div><div class="t">' + esc(p.nombre) + '</div><div class="m">' + esc(p.cliente) + ' · ' + esc(p.estado) + (p.mes ? ' · ' + esc(p.mes) : '') + (p.cotizaciones ? ' · ' + p.cotizaciones + ' cotización(es)' : '') + (p.archivado ? ' · archivado' : '') + '</div></div><div class="total">' + fM(p.total) + ' Bs</div></div></div>';
+        return dueno ? '<a class="lnk" href="#" onclick="abrirProyecto(' + esc(JSON.stringify({ cid: p.cid, pid: p.pid, n: p.nombre })) + ');return false">' + card + '</a>' : card;
+    }).join('') : '<div class="vacio">Sin proyectos todavía.</div>';
+    h += '<h2>Requerimientos (' + d.requerimientos.length + ')</h2>';
+    h += d.requerimientos.length ? d.requerimientos.map((r) => '<div class="card"><div class="t">' + esc(r.titulo) + '</div><div class="m">' + esc(r.cliente || 'sin cliente') + ' · ' + esc(r.estado) + (r.proyecto ? ' · ' + esc(r.proyecto) : '') + '</div></div>').join('')
+        : '<div class="vacio">Sin requerimientos.</div>';
+    c.innerHTML = h;
+    if (dueno) {
+        document.getElementById('admin').style.display = 'block';
+        document.getElementById('migrar').innerHTML = d.strativa_migrada
+            ? '<div class="m">✓ STRATIVA ya está en la sociedad como socio (con sus proyectos, cotizaciones y requerimientos).</div>'
+            : '<div class="m">STRATIVA todavía figura como cliente de Rubik. Pasarlo a la sociedad (como socio) mueve a la sociedad su ficha, sus proyectos, sus cotizaciones y sus requerimientos. Antes guarda un respaldo completo; no borra nada.</div><button class="btn" style="margin-top:8px" onclick="migrar(this)">Pasar STRATIVA a la sociedad</button><div class="msg" id="msg-migrar"></div>';
+        cargarSocios();
+    }
+}
+// Abre el panel del proyecto igual que proyectos-cliente.html (solo el dueño)
+function abrirProyecto(o) {
+    localStorage.setItem('rubik_client_id', o.cid);
+    localStorage.setItem('rubik_current_pid', o.pid);
+    localStorage.setItem('rubik_current_pname', o.n || '');
+    localStorage.setItem('rubik_project_tipo', '');
+    location.href = 'dashboard-proyecto.html';
+}
+async function migrar(b) {
+    if (!confirm('¿Pasar STRATIVA y todos sus proyectos al espacio de la sociedad? Se guarda un respaldo antes.')) return;
+    b.disabled = true; const m = document.getElementById('msg-migrar'); m.textContent = 'Guardando respaldo y pasando…';
+    try { const r = await api({ accion: 'migrar_strativa' }); m.textContent = '✓ Listo: ' + r.proyectos + ' proyecto(s), ' + r.cotizaciones + ' cotización(es) y ' + r.requerimientos + ' requerimiento(s). Respaldo: ' + r.respaldo; setTimeout(cargar, 1200); }
+    catch (e) { m.textContent = e.message; b.disabled = false; }
+}
+async function cargarSocios() {
+    try {
+        const r = await api({ accion: 'socios' });
+        document.getElementById('socios').innerHTML = r.socios.length ? r.socios.map((s) => esc(s.email || s.uid) + ' <button class="btn gris" style="padding:3px 8px;font-size:11px" onclick="quitarSocio(\'' + esc(s.uid) + '\')">quitar</button>').join('<br>') : 'Ninguno todavía.';
+    } catch (e) { document.getElementById('socios').textContent = e.message; }
+}
+async function agregarSocio() {
+    const m = document.getElementById('msg-socio'), email = document.getElementById('email-socio').value.trim();
+    m.textContent = 'Dando acceso…';
+    try { const r = await api({ accion: 'agregar_socio', email }); m.textContent = '✓ ' + r.email + ' ya ve la sociedad.' + (r.siguiente ? ' ' + r.siguiente : ''); document.getElementById('email-socio').value = ''; cargarSocios(); }
+    catch (e) { m.textContent = e.message; }
+}
+async function quitarSocio(uid) {
+    if (!confirm('¿Quitarle el acceso a la sociedad?')) return;
+    try { await api({ accion: 'quitar_socio', uid }); cargarSocios(); } catch (e) { alert(e.message); }
+}
+window.rubikAuthReady.then(cargar).catch(() => {});
+</script>
+</body>
+</html>
