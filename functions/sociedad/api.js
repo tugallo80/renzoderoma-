@@ -11,10 +11,13 @@
  *   propuestas (precios que salen de facturas de socios)                               → dueño y socios
  *   aprobar_propuesta {id, precio?} · rechazar_propuesta {id, motivo?}                  → solo el dueño (nada cambia la
  *                                                                                         base sin su aprobación)
- *   socios · agregar_socio {email} · quitar_socio {uid} · mover_cliente {cid, espacio}  → solo el dueño (con respaldo)
+ *   participantes · guardar_participante {email, nombre?, rol: socio|operativo|lector|personalizado, alcances?}
+ *   · quitar_participante {uid} · mover_cliente {cid, espacio}                         → solo el dueño
+ *   (las acciones de dueño y socios se cortan además por los ALCANCES del participante: functions/sociedad/participantes.js)
  * STRATIVA sigue siendo cliente de Rubik (no se migra).
  */
 const { ESPACIOS, espacioDe } = require("./espacio");
+const PA = require("./participantes");
 const { venta } = require("../proyectos/finanzas");
 
 const STRATIVA = "-OwsVUU9wnT_iVM5jQ9S";
@@ -31,11 +34,11 @@ const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const obj = (o) => Object.entries(o && typeof o === "object" ? o : {}).filter(([, v]) => v && typeof v === "object");
 
 /** Rol de quien llama: dueño (hub) o socio. null si no tiene acceso. */
+/** "dueño" o el participante del módulo ({rol, alcances}), o null. */
 async function rolDe(almacen, uid) {
     if (!uid) return null;
     if ((await almacen.leer(`acceso/hub/${uid}`)) === true) return "dueño";
-    if ((await almacen.leer(`acceso/sociedad/${uid}`)) === true) return "socio";
-    return null;
+    return PA.participante(await almacen.leer(`acceso/sociedad/${uid}`));
 }
 
 async function resumen(almacen) {
@@ -92,25 +95,34 @@ async function moverCliente(almacen, b, quien, extra) {
     return { ok: true, cid, cliente: cliente.nombre, espacio, proyectos: nProy, cotizaciones: nCot, requerimientos: susReqs.length, respaldo };
 }
 
-async function socios(almacen, auth) {
+/** Participantes del módulo (los registra el dueño desde la app): socios, operativos, lectores… con sus alcances. */
+async function participantes(almacen, auth) {
     const lista = (await almacen.leer("acceso/sociedad")) || {};
     const res = [];
-    for (const uid of Object.keys(lista).filter((k) => lista[k] === true)) {
-        let email = null; try { email = (await auth.getUser(uid)).email || null; } catch (e) { /* usuario borrado */ }
-        res.push({ uid, email });
+    for (const uid of Object.keys(lista)) {
+        const p = PA.participante(lista[uid]);
+        if (!p) continue;
+        let email = p.email; if (!email) { try { email = (await auth.getUser(uid)).email || null; } catch (e) { /* usuario borrado */ } }
+        res.push({ uid, email, nombre: p.nombre, rol: p.rol, alcances: p.alcances });
     }
-    return { socios: res };
+    return { participantes: res, roles: Object.fromEntries(Object.entries(PA.ROLES).map(([k, r]) => [k, { nombre: r.nombre, alcances: r.alcances }])), grupos: PA.GRUPOS };
 }
 
-async function agregarSocio(almacen, b, auth) {
+/** Da o cambia el acceso de un participante por su correo. Si la cuenta no existe, se crea (él crea su contraseña). */
+async function guardarParticipante(almacen, b, auth, quien) {
     const email = String(b.email || "").trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) falla("Email inválido.");
+    const rol = String(b.rol || "socio");
+    const alcances = PA.alcancesPara(rol, b.alcances);
+    if (!alcances) falla(`Rol inválido: ${Object.keys(PA.ROLES).join(", ")} o personalizado.`);
+    if (!Object.keys(alcances).length) falla("Elegí al menos un alcance.");
     let u = null, creado = false;
     try { u = await auth.getUserByEmail(email); } catch (e) { if (e.code !== "auth/user-not-found") throw e; }
     if (!u) { u = await auth.createUser({ email }); creado = true; }
     if ((await almacen.leer(`acceso/hub/${u.uid}`)) === true) falla("Esa cuenta ya es del hub (ve todo).", 409);
-    await almacen.escribir(`acceso/sociedad/${u.uid}`, true);
-    return { ok: true, uid: u.uid, email, cuenta_nueva: creado,
+    await almacen.escribir(`acceso/sociedad/${u.uid}`, { activo: true, rol, nombre: texto(b.nombre, 80) || null, email, alcances,
+        actualizado: almacen.ahora(), por: quien.nombre || quien.uid || "dueño" });
+    return { ok: true, uid: u.uid, email, rol, alcances, cuenta_nueva: creado,
         siguiente: creado ? "La cuenta es nueva: que entre a rubikbolivia.com/login.html con ese correo y toque «¿Olvidaste tu contraseña?» para crear la suya." : null };
 }
 
@@ -202,20 +214,30 @@ async function atender(almacen, b, quien, deps) {
         const rol = await rolDe(almacen, quien && quien.uid);
         if (!rol) return { status: 403, cuerpo: { error: "Sin acceso a la sociedad." } };
         const accion = b && b.accion;
-        if (accion === "quien") return { status: 200, cuerpo: { rol } };
-        if (accion === "resumen") return { status: 200, cuerpo: Object.assign({ rol }, await resumen(almacen)) };
-        if (accion === "crear_cliente") return { status: 200, cuerpo: await crearCliente(almacen, b, quien) };
-        if (accion === "crear_proyecto") return { status: 200, cuerpo: await crearProyecto(almacen, b) };
-        if (accion === "resultados") return { status: 200, cuerpo: await resultados(almacen, deps) };
-        if (accion === "propuestas") return { status: 200, cuerpo: await propuestas(almacen) };
-        if (rol !== "dueño") return { status: 403, cuerpo: { error: "Solo el dueño puede hacer eso." } };
+        const dueno = rol === "dueño";
+        const puede = (g, n) => dueno || PA.puede(rol, g, n);
+        const no = (que) => ({ status: 403, cuerpo: { error: `Tu acceso no incluye ${que}.` } });
+        const yo = dueno ? { rol: "dueño" } : { rol: "socio", tipo: rol.rol, alcances: rol.alcances };
+        if (accion === "quien") return { status: 200, cuerpo: Object.assign({}, yo, { rol: dueno ? "dueño" : "socio" }) };
+        if (accion === "resumen") {
+            const r = await resumen(almacen);
+            if (!puede("finanzas", "ver") && !puede("presupuesto", "ver")) r.proyectos.forEach((p) => { delete p.total; });
+            if (!puede("requerimientos", "ver")) r.requerimientos = [];
+            return { status: 200, cuerpo: Object.assign({ rol: yo.rol, tipo: yo.tipo, alcances: yo.alcances }, r) };
+        }
+        if (accion === "crear_cliente") return puede("clientes", "editar") ? { status: 200, cuerpo: await crearCliente(almacen, b, quien) } : no("crear clientes");
+        if (accion === "crear_proyecto") return puede("proyecto", "editar") ? { status: 200, cuerpo: await crearProyecto(almacen, b) } : no("crear proyectos");
+        if (accion === "resultados") return puede("finanzas", "ver") ? { status: 200, cuerpo: await resultados(almacen, deps) } : no("ver los resultados");
+        if (accion === "propuestas") return puede("presupuesto", "ver") || puede("compras", "ver") ? { status: 200, cuerpo: await propuestas(almacen) } : no("ver propuestas de precio");
+        if (!dueno) return { status: 403, cuerpo: { error: "Solo el dueño puede hacer eso." } };
         if (accion === "aprobar_propuesta") return { status: 200, cuerpo: await resolverPropuesta(almacen, b, quien, true) };
         if (accion === "rechazar_propuesta") return { status: 200, cuerpo: await resolverPropuesta(almacen, b, quien, false) };
         if (accion === "mover_cliente") return { status: 200, cuerpo: await moverCliente(almacen, b, quien) };
-        if (accion === "socios") return { status: 200, cuerpo: await socios(almacen, deps.auth) };
-        if (accion === "agregar_socio") return { status: 200, cuerpo: await agregarSocio(almacen, b, deps.auth) };
-        if (accion === "quitar_socio") {
-            if (!ID.test(String(b.uid || "")) && !/^[A-Za-z0-9]{1,128}$/.test(String(b.uid || ""))) falla("Socio inválido.");
+        if (accion === "participantes" || accion === "socios") return { status: 200, cuerpo: await participantes(almacen, deps.auth) };
+        if (accion === "guardar_participante") return { status: 200, cuerpo: await guardarParticipante(almacen, b, deps.auth, quien) };
+        if (accion === "agregar_socio") return { status: 200, cuerpo: await guardarParticipante(almacen, Object.assign({}, b, { rol: "socio" }), deps.auth, quien) };
+        if (accion === "quitar_participante" || accion === "quitar_socio") {
+            if (!/^[A-Za-z0-9_-]{1,128}$/.test(String(b.uid || ""))) falla("Participante inválido.");
             await almacen.escribir(`acceso/sociedad/${b.uid}`, null);
             return { status: 200, cuerpo: { ok: true } };
         }

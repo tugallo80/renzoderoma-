@@ -110,7 +110,7 @@ await prueba('APIs del taller: el socio solo entra con acciones del módulo y en
     assert.notEqual(await ok('requerimientos', { accion: 'editar', id: 'rS', espacio: 'rubik' }), true);
     // requireAuthModulo: dueño pasa todo; socio filtrado; otro, 403
     const res = () => ({ code: 0, status(c) { this.code = c; return this; }, json(j) { this.body = j; return this; } });
-    const ra = A.requireAuthModulo(A.REGLAS.compras, { verificar: async (t) => ({ uid: t }), esHub: async (u) => u === 'renzo', esSocio: async (u) => u === 'leo', espacioCliente: ctx.espacioCliente });
+    const ra = A.requireAuthModulo(A.REGLAS.compras, { verificar: async (t) => ({ uid: t }), esHub: async (u) => u === 'renzo', participanteDe: async (u) => (u === 'leo' ? require('../../functions/sociedad/participantes.js').participante(true) : null), espacioCliente: ctx.espacioCliente });
     const req = (uid, body) => ({ headers: { authorization: 'Bearer ' + uid }, body });
     assert.equal((await ra(req('renzo', { accion: 'balance_mensual' }), res())).rubik_rol, 'dueño');
     assert.equal((await ra(req('leo', { accion: 'registrar', cid: 'cY' }), res())).rubik_rol, 'socio');
@@ -123,15 +123,54 @@ await prueba('socios: dar acceso por correo (cuenta existente o nueva), listar y
     const usuarios = { sergio1: 'sergio@agencia.demo', renzo: 'dueno@demo.bo' };
     const dep = { auth: authFalso(usuarios) };
     const a = (await S.atender(al, { accion: 'agregar_socio', email: 'Sergio@agencia.demo' }, { uid: 'renzo' }, dep)).cuerpo;
-    assert.equal(a.uid, 'sergio1'); assert.equal(a.cuenta_nueva, false); assert.equal(al.datos.acceso.sociedad.sergio1, true);
+    assert.equal(a.uid, 'sergio1'); assert.equal(a.cuenta_nueva, false); assert.equal(al.datos.acceso.sociedad.sergio1.rol, 'socio'); assert.equal(al.datos.acceso.sociedad.sergio1.activo, true);
     const b = (await S.atender(al, { accion: 'agregar_socio', email: 'leonardo@agencia.demo' }, { uid: 'renzo' }, dep)).cuerpo;
     assert.equal(b.cuenta_nueva, true); assert.match(b.siguiente, /Olvidaste/);
     assert.equal((await S.atender(al, { accion: 'agregar_socio', email: 'dueno@demo.bo' }, { uid: 'renzo' }, dep)).status, 409, 'el dueño no se vuelve socio');
     assert.equal((await S.atender(al, { accion: 'agregar_socio', email: 'malo' }, { uid: 'renzo' }, dep)).status, 400);
-    const l = (await S.atender(al, { accion: 'socios' }, { uid: 'renzo' }, dep)).cuerpo.socios.map((s) => s.uid).sort();
+    const l = (await S.atender(al, { accion: 'socios' }, { uid: 'renzo' }, dep)).cuerpo.participantes.map((s) => s.uid).sort();
     assert.ok(l.includes('sergio1') && l.includes('leo'));
     await S.atender(al, { accion: 'quitar_socio', uid: 'sergio1' }, { uid: 'renzo' }, dep);
     assert.equal((await S.atender(al, { accion: 'quien' }, { uid: 'sergio1' }, dep)).status, 403);
+});
+
+await prueba('participantes con alcances: el dueño los registra en la app; operativo y lector ven solo lo suyo', async () => {
+    const d = datos(); d.clientes.cY = { nombre: 'Yanbal', espacio: 'sociedad' };
+    d.proyectos.cY = { p: { nombre: 'Counter', espacio: 'sociedad', presupuesto: { items: [{ desc: 'a', cant: 1, pu: 900 }] } } };
+    const al = crearAlmacenMemoria(d, S.RUTAS, S.ARCHIVOS);
+    const usuarios = { ope1: 'ope@taller.demo', lec1: 'lec@demo.bo' };
+    const dep = { auth: authFalso(usuarios), finanzas: async () => ({ venta: { final: 1 }, cobrado: {}, gasto: {}, }) };
+    const g = (b) => S.atender(al, Object.assign({ accion: 'guardar_participante' }, b), { uid: 'renzo', nombre: 'Renzo' }, dep);
+    assert.equal((await g({ email: 'ope@taller.demo', nombre: 'Juan', rol: 'operativo' })).status, 200);
+    assert.deepEqual(al.datos.acceso.sociedad.ope1.alcances, { clientes: 'ver', proyecto: 'ver', cronograma: 'editar', disenos: 'ver', requerimientos: 'ver' });
+    assert.equal((await g({ email: 'lec@demo.bo', rol: 'personalizado', alcances: { proyecto: 'ver', finanzas: 'ver', presupuesto: 'mal' } })).status, 200);
+    assert.deepEqual(al.datos.acceso.sociedad.lec1.alcances, { proyecto: 'ver', finanzas: 'ver' }, 'valores raros se descartan');
+    assert.equal((await g({ email: 'x@demo.bo', rol: 'jefe' })).status, 400);
+    assert.equal((await g({ email: 'y@demo.bo', rol: 'personalizado', alcances: {} })).status, 400, 'al menos un alcance');
+    assert.equal((await S.atender(al, { accion: 'guardar_participante', email: 'z@demo.bo', rol: 'socio' }, { uid: 'ope1' }, dep)).status, 403, 'solo el dueño');
+    // operativo: ve proyectos sin montos, no crea clientes ni ve resultados ni propuestas
+    const r = (await S.atender(al, { accion: 'resumen' }, { uid: 'ope1' }, dep)).cuerpo;
+    assert.equal(r.tipo, 'operativo'); assert.equal(r.proyectos[0].total, undefined, 'sin montos');
+    assert.equal((await S.atender(al, { accion: 'crear_cliente', nombre: 'X' }, { uid: 'ope1' }, dep)).status, 403);
+    assert.equal((await S.atender(al, { accion: 'resultados' }, { uid: 'ope1' }, dep)).status, 403);
+    assert.equal((await S.atender(al, { accion: 'propuestas' }, { uid: 'ope1' }, dep)).status, 403);
+    // lector con finanzas: ve montos y resultados
+    assert.equal((await S.atender(al, { accion: 'resumen' }, { uid: 'lec1' }, dep)).cuerpo.proyectos[0].total, 900);
+    // lista y baja
+    const l = (await S.atender(al, { accion: 'participantes' }, { uid: 'renzo' }, dep)).cuerpo;
+    assert.ok(l.participantes.some((p) => p.uid === 'ope1' && p.rol === 'operativo')); assert.ok(l.roles.socio && l.grupos.includes('cronograma'));
+    await S.atender(al, { accion: 'quitar_participante', uid: 'ope1' }, { uid: 'renzo' }, dep);
+    assert.equal((await S.atender(al, { accion: 'resumen' }, { uid: 'ope1' }, dep)).status, 403);
+    // APIs del taller: el operativo edita cronograma pero no compra ni cotiza
+    const A = require('../../functions/sociedad/acceso.js'), PA = require('../../functions/sociedad/participantes.js');
+    const ope = PA.participante({ activo: true, rol: 'operativo', alcances: PA.ROLES.operativo.alcances });
+    const ctx = { espacioCliente: async (cid) => (cid === 'cY' ? 'sociedad' : 'rubik'), leer: async () => 'sociedad' };
+    assert.notEqual(await A.permitidoSocio(A.REGLAS.compras, { accion: 'registrar', cid: 'cY' }, ctx, ope), true);
+    assert.notEqual(await A.permitidoSocio(A.REGLAS.agente, { accion: 'enviar', cid: 'cY' }, ctx, ope), true);
+    assert.notEqual(await A.permitidoSocio(A.REGLAS.licitaciones, { accion: 'listar', cid: 'cY' }, ctx, ope), true);
+    assert.equal(await A.permitidoSocio(A.REGLAS.requerimientos, { accion: 'archivo', id: 'r1' }, ctx, ope), true);
+    const socio = PA.participante(true);
+    assert.equal(await A.permitidoSocio(A.REGLAS.compras, { accion: 'registrar', cid: 'cY' }, ctx, socio), true);
 });
 
 await prueba('requerimientos: el espacio viene del cliente o se da (Kay: pedidos de Leonardo o Sergio)', async () => {

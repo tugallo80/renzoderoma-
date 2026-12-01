@@ -14,6 +14,10 @@ await env.withSecurityRulesDisabled(async (c) => {
   await set(ref(c.database(), 'portafolio/a'), { t: 1 });
   // módulo de socio: un cliente de la sociedad con su proyecto, y el socio leo
   await set(ref(c.database(), 'acceso/sociedad/leo'), true);
+  await set(ref(c.database(), 'acceso/sociedad/sergio'), { activo: true, rol: 'socio', alcances: {} });
+  await set(ref(c.database(), 'acceso/sociedad/ope'), { activo: true, rol: 'operativo', alcances: { clientes: 'ver', proyecto: 'ver', cronograma: 'editar', disenos: 'ver' } });
+  await set(ref(c.database(), 'acceso/sociedad/lec'), { activo: true, rol: 'lector', alcances: { clientes: 'ver', proyecto: 'ver', presupuesto: 'ver', cronograma: 'ver', compras: 'ver', licitaciones: 'ver', finanzas: 'ver', disenos: 'ver', cotizaciones: 'ver' } });
+  await set(ref(c.database(), 'acceso/sociedad/baja'), { activo: false, rol: 'socio' });
   await set(ref(c.database(), 'clientes/c1'), { nombre: 'Cliente de Rubik', pin_hash: 'x' });
   await set(ref(c.database(), 'clientes/cS'), { nombre: 'Yanbal', espacio: 'sociedad' });
   await set(ref(c.database(), 'proyectos/cS/pS'), { nombre: 'Counter', espacio: 'sociedad', presupuesto: { items: [{ desc: 'a', apu: { cs: 55, util: 50 } }] } });
@@ -25,6 +29,10 @@ const otro  = env.authenticatedContext('intruso', { email: 'i@x.com' }).database
 const anon  = env.authenticatedContext('anon1', { firebase: { sign_in_provider: 'anonymous' } }).database();
 const nadie = env.unauthenticatedContext().database();
 const socio = env.authenticatedContext('leo', { email: 'leo@x.com' }).database();
+const sergio = env.authenticatedContext('sergio', { email: 's@x.com' }).database();
+const ope = env.authenticatedContext('ope', { email: 'o@x.com' }).database();
+const lec = env.authenticatedContext('lec', { email: 'l@x.com' }).database();
+const baja = env.authenticatedContext('baja', { email: 'b@x.com' }).database();
 
 const rutas = ['proyectos', 'proyectos/c1/p1/pagos', 'proyectos/c1/p1/agencia', 'proyectos/c1/p1/compras',
   'proyectos/c1/p1/licitaciones', 'clientes/c1/pin_hash', 'personal', 'supervisores/w1', 'caja_chica',
@@ -127,6 +135,25 @@ await chk('socio NO agrega socios', set(ref(socio, 'acceso/sociedad/otro'), true
 await chk('hub sigue leyendo y escribiendo clientes', update(ref(hub, 'clientes/c1'), { nombre: 'Y' }), true);
 await chk('hub lee los clientes de la sociedad', get(ref(hub, 'clientes/cS')), true);
 await chk('otro NO lee clientes de la sociedad', get(ref(otro, 'clientes/cS')), false);
+
+// ── Participantes con alcances ──
+await chk('socio (rol socio) edita el APU', set(ref(sergio, 'proyectos/cS/pS/presupuesto/items/0/apu/cs'), 50), true);
+await chk('operativo lista clientes de la sociedad', get(query(ref(ope, 'clientes'), orderByChild('espacio'), equalTo('sociedad'))), true);
+await chk('operativo lee nombre y estado', get(ref(ope, 'proyectos/cS/pS/nombre')), true);
+await chk('operativo edita el cronograma', set(ref(ope, 'proyectos/cS/pS/gantt/items/0/nombre'), 'Pintura'), true);
+await chk('operativo NO ve el presupuesto (costos)', get(ref(ope, 'proyectos/cS/pS/presupuesto')), false);
+await chk('operativo NO ve el proyecto entero', get(ref(ope, 'proyectos/cS/pS')), false);
+await chk('operativo NO ve compras ni pagos', get(ref(ope, 'proyectos/cS/pS/pagos')), false);
+await chk('operativo NO cambia el nombre (solo ver)', set(ref(ope, 'proyectos/cS/pS/nombre'), 'X'), false);
+await chk('operativo NO lee la base de precios', get(ref(ope, 'base_datos/materiales')), false);
+await chk('operativo NO crea clientes', set(ref(ope, 'clientes/cO'), { nombre: 'X', espacio: 'sociedad' }), false);
+await chk('lector ve el presupuesto', get(ref(lec, 'proyectos/cS/pS/presupuesto')), true);
+await chk('lector NO edita el presupuesto', set(ref(lec, 'proyectos/cS/pS/presupuesto/items/0/apu/cs'), 1), false);
+await chk('lector NO edita el cronograma', set(ref(lec, 'proyectos/cS/pS/gantt/items/0/nombre'), 'X'), false);
+await chk('lector lee la base de precios', get(ref(lec, 'base_datos/materiales')), true);
+await chk('lector NO ve proyectos de Rubik', get(ref(lec, 'proyectos/c1/p1/presupuesto')), false);
+await chk('dado de baja NO ve nada', get(ref(baja, 'proyectos/cS/pS/presupuesto')), false);
+await chk('dado de baja NO lista clientes', get(query(ref(baja, 'clientes'), orderByChild('espacio'), equalTo('sociedad'))), false);
 
 console.log(`\n${ok} OK, ${mal} fallas`);
 await env.cleanup();

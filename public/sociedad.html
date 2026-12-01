@@ -54,7 +54,7 @@
     </div>
     <h1>Sociedad Rubik × Strativa</h1>
     <div class="sub">Módulo de socio: los clientes, proyectos, requerimientos, cotizaciones, compras y finanzas de la sociedad. El taller de Rubik produce para la sociedad como para cualquier cliente, con todos los costos a la vista. <span class="rol" id="rol">…</span></div>
-    <div class="card">
+    <div class="card" id="nuevo-cliente">
         <div class="t">Nuevo cliente de la sociedad</div>
         <input class="inp" id="nc-nombre" placeholder="Nombre (ej. Yanbal)">
         <input class="inp" id="nc-rubro" placeholder="Rubro (opcional)">
@@ -67,11 +67,14 @@
     <div class="admin" id="admin" style="display:none">
         <div class="t">Administración (solo el dueño)</div>
         <div id="migrar"></div>
-        <div style="margin-top:14px" class="t">Socios con acceso</div>
-        <div class="m">Ven solo la sociedad. Si la cuenta es nueva, entran a rubikbolivia.com con su correo y tocan «¿Olvidaste tu contraseña?».</div>
+        <div style="margin-top:14px" class="t">Participantes del módulo</div>
+        <div class="m">Socios, operativos, lectores… Solo ven la sociedad, y dentro de ella lo que les des. Si la cuenta es nueva, entran a rubikbolivia.com con su correo y tocan «¿Olvidaste tu contraseña?». Un cambio de alcance vale en menos de 1 minuto.</div>
         <div id="socios" class="m"></div>
-        <input class="inp" id="email-socio" type="email" placeholder="correo del socio">
-        <button class="btn" onclick="agregarSocio()">Dar acceso</button>
+        <input class="inp" id="email-socio" type="email" placeholder="correo">
+        <input class="inp" id="nombre-socio" placeholder="nombre (ej. Leonardo)">
+        <select class="inp" id="rol-socio" onchange="pintarAlcances()"></select>
+        <div id="alcances-socio"></div>
+        <button class="btn" onclick="guardarParticipante()">Guardar acceso</button>
         <div class="msg" id="msg-socio"></div>
     </div>
 
@@ -93,7 +96,10 @@ async function cargar() {
     try { d = await api({ accion: 'resumen' }); }
     catch (e) { c.innerHTML = '<div class="vacio">' + esc(e.message) + '</div>'; return; }
     const dueno = d.rol === 'dueño';
-    document.getElementById('rol').textContent = dueno ? 'dueño · ves todo' : 'socio';
+    const al = d.alcances || {}, puede = (g, n) => dueno || al[g] === 'editar' || (n !== 'editar' && al[g] === 'ver');
+    document.getElementById('nuevo-cliente').style.display = puede('clientes', 'editar') ? '' : 'none';
+    const TIPOS = { socio: 'socio', operativo: 'operativo', lector: 'solo lectura', personalizado: 'acceso personalizado' };
+    document.getElementById('rol').textContent = dueno ? 'dueño · ves todo' : (TIPOS[d.tipo] || 'participante');
     if (!dueno) document.getElementById('volver').style.display = 'none';
     let h = '<h2>Clientes de la sociedad (' + d.clientes.length + ')</h2>';
     h += d.clientes.length ? d.clientes.map((x) => '<div class="card"><div class="fila"><div><div class="t">' + esc(x.nombre) + (x.es_socio ? ' <span class="chip">socio</span>' : '') + '</div><div class="m">' + esc(x.rubro || '') + (x.rubro ? ' · ' : '') + x.proyectos + ' proyecto(s)</div></div></div></div>').join('')
@@ -104,13 +110,14 @@ async function cargar() {
         return '<a class="lnk" href="#" onclick="abrirProyecto(' + esc(JSON.stringify({ cid: p.cid, pid: p.pid, n: p.nombre })) + ');return false">' + card + '</a>';
     }).join('') : '<div class="vacio">Sin proyectos todavía.</div>';
     h += '<h2>Requerimientos (' + d.requerimientos.length + ')</h2>';
-    h = h.replace('<h2>Proyectos', (d.clientes.length ? '<div class="card"><div class="t">Nuevo proyecto</div><select class="inp" id="np-cid">' + d.clientes.map((x) => '<option value="' + esc(x.cid) + '">' + esc(x.nombre) + '</option>').join('') + '</select><input class="inp" id="np-nombre" placeholder="Nombre del proyecto"><button class="btn" onclick="crearProyecto(this)">Crear proyecto</button><div class="msg" id="msg-np"></div></div>' : '') + '<h2>Proyectos');
+    h = h.replace('<h2>Proyectos', (d.clientes.length && puede('proyecto', 'editar') ? '<div class="card"><div class="t">Nuevo proyecto</div><select class="inp" id="np-cid">' + d.clientes.map((x) => '<option value="' + esc(x.cid) + '">' + esc(x.nombre) + '</option>').join('') + '</select><input class="inp" id="np-nombre" placeholder="Nombre del proyecto"><button class="btn" onclick="crearProyecto(this)">Crear proyecto</button><div class="msg" id="msg-np"></div></div>' : '') + '<h2>Proyectos');
     h += d.requerimientos.length ? d.requerimientos.map((r) => '<div class="card"><div class="t">' + esc(r.titulo) + '</div><div class="m">' + esc(r.cliente || 'sin cliente') + ' · ' + esc(r.estado) + (r.proyecto ? ' · ' + esc(r.proyecto) : '') + '</div></div>').join('')
         : '<div class="vacio">Sin requerimientos.</div>';
-    h += '<h2>Resultados de la sociedad</h2><div id="resultados" class="card"><div class="m">Calculando…</div></div>';
-    h += '<h2>Propuestas de precio (facturas de socios)</h2><div id="propuestas"><div class="vacio">Cargando…</div></div>';
+    if (puede('finanzas')) h += '<h2>Resultados de la sociedad</h2><div id="resultados" class="card"><div class="m">Calculando…</div></div>';
+    if (puede('presupuesto') || puede('compras')) h += '<h2>Propuestas de precio (facturas de socios)</h2><div id="propuestas"><div class="vacio">Cargando…</div></div>';
     c.innerHTML = h;
-    cargarResultados(); cargarPropuestas(dueno);
+    if (puede('finanzas')) cargarResultados();
+    if (puede('presupuesto') || puede('compras')) cargarPropuestas(dueno);
     if (dueno) {
         document.getElementById('admin').style.display = 'block';
         // STRATIVA es cliente de Rubik y no se migra. Si quedó en la sociedad por la primera versión, se devuelve.
@@ -164,21 +171,45 @@ async function cargarPropuestas(dueno) {
 async function resolver(id, aprobar) {
     try { await api({ accion: aprobar ? 'aprobar_propuesta' : 'rechazar_propuesta', id }); cargarPropuestas(true); } catch (e) { alert(e.message); }
 }
+let CAT = { roles: {}, grupos: [] }, PART = [];
+const NOM_G = { clientes: 'Clientes', proyecto: 'Datos del proyecto', presupuesto: 'Presupuesto, APU y producción (costos)', cotizaciones: 'Cotizaciones IA', cronograma: 'Cronograma', compras: 'Compras y facturas', licitaciones: 'Licitaciones', finanzas: 'Finanzas y utilidad', disenos: 'Diseños', requerimientos: 'Requerimientos' };
 async function cargarSocios() {
     try {
-        const r = await api({ accion: 'socios' });
-        document.getElementById('socios').innerHTML = r.socios.length ? r.socios.map((s) => esc(s.email || s.uid) + ' <button class="btn gris" style="padding:3px 8px;font-size:11px" onclick="quitarSocio(\'' + esc(s.uid) + '\')">quitar</button>').join('<br>') : 'Ninguno todavía.';
+        const r = await api({ accion: 'participantes' });
+        CAT = { roles: r.roles, grupos: r.grupos }; PART = r.participantes;
+        const sel = document.getElementById('rol-socio');
+        if (!sel.options.length) { sel.innerHTML = Object.entries(r.roles).map(([k, x]) => '<option value="' + k + '">' + esc(x.nombre) + '</option>').join('') + '<option value="personalizado">Personalizado</option>'; pintarAlcances(); }
+        document.getElementById('socios').innerHTML = PART.length ? PART.map((p) => '<div class="card" style="margin:6px 0"><div class="fila"><div><div class="t" style="font-size:14px">' + esc(p.nombre || p.email || p.uid) + '</div><div class="m">' + esc(p.email || '') + ' · ' + esc((r.roles[p.rol] || {}).nombre || 'Personalizado') + '</div><div class="m">' + Object.entries(p.alcances).map(([g, n]) => esc(NOM_G[g] || g) + ': ' + (n === 'editar' ? 'edita' : 've')).join(' · ') + '</div></div><div style="display:flex;flex-direction:column;gap:4px"><button class="btn" style="padding:4px 8px;font-size:11px" onclick="editarParticipante(\'' + esc(p.uid) + '\')">cambiar</button><button class="btn gris" style="padding:4px 8px;font-size:11px" onclick="quitarSocio(\'' + esc(p.uid) + '\')">quitar</button></div></div></div>').join('') : 'Ninguno todavía.';
     } catch (e) { document.getElementById('socios').textContent = e.message; }
 }
-async function agregarSocio() {
-    const m = document.getElementById('msg-socio'), email = document.getElementById('email-socio').value.trim();
-    m.textContent = 'Dando acceso…';
-    try { const r = await api({ accion: 'agregar_socio', email }); m.textContent = '✓ ' + r.email + ' ya ve la sociedad.' + (r.siguiente ? ' ' + r.siguiente : ''); document.getElementById('email-socio').value = ''; cargarSocios(); }
-    catch (e) { m.textContent = e.message; }
+function pintarAlcances(desde) {
+    const rol = document.getElementById('rol-socio').value;
+    const base = desde || (CAT.roles[rol] ? CAT.roles[rol].alcances : {});
+    const fijo = rol !== 'personalizado';
+    document.getElementById('alcances-socio').innerHTML = '<div class="m" style="margin:6px 0">' + (fijo ? 'Alcances de este rol (para cambiarlos elegí «Personalizado»):' : 'Elegí qué ve y qué edita:') + '</div>'
+        + CAT.grupos.map((g) => '<div class="fila" style="margin:4px 0"><span class="m" style="margin:0">' + esc(NOM_G[g] || g) + '</span><select class="inp" style="width:auto;margin:0" data-g="' + g + '"' + (fijo ? ' disabled' : '') + '>'
+            + ['', 'ver', 'editar'].map((n) => '<option value="' + n + '"' + ((base[g] || '') === n ? ' selected' : '') + '>' + (n ? (n === 'ver' ? 've' : 've y edita') : 'no ve') + '</option>').join('') + '</select></div>').join('')
+        + '<div class="m">Ojo: la producción y las artes están dentro del presupuesto; quien ve producción ve también los costos.</div>';
+}
+function editarParticipante(uid) {
+    const p = PART.find((x) => x.uid === uid); if (!p) return;
+    document.getElementById('email-socio').value = p.email || ''; document.getElementById('nombre-socio').value = p.nombre || '';
+    document.getElementById('rol-socio').value = CAT.roles[p.rol] ? p.rol : 'personalizado'; pintarAlcances(p.alcances);
+    document.getElementById('email-socio').scrollIntoView({ behavior: 'smooth' });
+}
+async function guardarParticipante() {
+    const m = document.getElementById('msg-socio'), rol = document.getElementById('rol-socio').value;
+    const alcances = {}; document.querySelectorAll('#alcances-socio select').forEach((x) => { if (x.value) alcances[x.dataset.g] = x.value; });
+    m.textContent = 'Guardando…';
+    try {
+        const r = await api({ accion: 'guardar_participante', email: document.getElementById('email-socio').value.trim(), nombre: document.getElementById('nombre-socio').value.trim(), rol, alcances });
+        m.textContent = '✓ ' + r.email + ' ya tiene su acceso.' + (r.siguiente ? ' ' + r.siguiente : '');
+        document.getElementById('email-socio').value = ''; document.getElementById('nombre-socio').value = ''; cargarSocios();
+    } catch (e) { m.textContent = e.message; }
 }
 async function quitarSocio(uid) {
-    if (!confirm('¿Quitarle el acceso a la sociedad?')) return;
-    try { await api({ accion: 'quitar_socio', uid }); cargarSocios(); } catch (e) { alert(e.message); }
+    if (!confirm('¿Quitarle el acceso al módulo?')) return;
+    try { await api({ accion: 'quitar_participante', uid }); cargarSocios(); } catch (e) { alert(e.message); }
 }
 window.rubikAuthReady.then(cargar).catch(() => {});
 </script>
