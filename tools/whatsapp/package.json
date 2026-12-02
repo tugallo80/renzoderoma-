@@ -1,0 +1,7 @@
+{
+  "name": "probar-whatsapp",
+  "private": true,
+  "type": "module",
+  "description": "Pruebas del historial del bot de WhatsApp (functions/whatsapp/historial.js) con una base falsa que, como Realtime Database, rechaza undefined. Sin IA ni red.",
+  "scripts": { "test": "node probar.mjs" }
+}
