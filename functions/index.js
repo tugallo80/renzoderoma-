@@ -852,18 +852,8 @@ async function leerHistorial(db, phone, n) {
     }
 }
 
-async function guardarHistorial(db, phone, textUser, textBot, nombre, rol) {
-    const ref = db.ref("/whatsapp_historial/" + phone + "/mensajes");
-    const ts = Date.now();
-    await ref.push({ role: "user",  text: textUser, ts });
-    await ref.push({ role: "model", text: textBot,  ts: ts + 1 });
-    await db.ref("/whatsapp_historial/" + phone + "/meta").update({
-        nombre, rol,
-        ultimoMensaje: textUser,
-        ultimaRespuesta: textBot,
-        ultimaInteraccion: ts,
-    });
-}
+// guardarHistorial vive en whatsapp/historial.js (sin undefined: Realtime Database rechazaba el update entero).
+const { guardarHistorial } = require("./whatsapp/historial");
 
 async function identificarRol(db, phone) {
     const phoneNorm = normalizarTel(phone);
@@ -1104,7 +1094,12 @@ exports.whatsappWebhook = onRequest(WA_OPTS, async (req, res) => {
         );
         const geminiData = await geminiRes.json();
         const respuesta  = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || "No pude procesar tu consulta en este momento.";
-        await guardarHistorial(db, from, textoUsuario, respuesta);
+        // El historial no puede frenar la respuesta: si falla, se registra y Kay contesta igual.
+        try {
+            await guardarHistorial(db, from, textoUsuario, respuesta, nombre, rol);
+        } catch (e) {
+            console.error("[whatsappWebhook] no se pudo guardar el historial:", e.message);
+        }
         await enviarWA(phoneNumberId, from, respuesta, waToken);
         return res.status(200).send("OK");
     } catch (e) {
