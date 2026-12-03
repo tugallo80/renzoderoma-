@@ -188,6 +188,13 @@
         return getNextUrl();
     }
 
+    // ¿El navegador deja guardar datos de este sitio? (sin esto la sesión no sobrevive al cambiar de pantalla)
+    function almacenamientoDisponible() {
+        try { const k = '__rubik_prueba'; window.localStorage.setItem(k, '1'); window.localStorage.removeItem(k); }
+        catch (_) { return false; }
+        return typeof window.indexedDB !== 'undefined' && window.indexedDB !== null;
+    }
+
     // ?next=/xxx para redirigir donde el usuario quería ir
     function getNextUrl() {
         try {
@@ -276,6 +283,7 @@
         errorMsg.innerText = "Verificando acceso...";
 
         const auth = firebase.auth();
+        let sinGuardar = false;
         const tipopersistencia = rememberChecked
             ? firebase.auth.Auth.Persistence.LOCAL
             : firebase.auth.Auth.Persistence.SESSION;
@@ -290,10 +298,20 @@
             // nunca frena el ingreso.
             .then(() => auth.setPersistence(tipopersistencia)
                 .catch(() => auth.setPersistence(firebase.auth.Auth.Persistence.SESSION))
-                .catch(() => auth.setPersistence(firebase.auth.Auth.Persistence.NONE))
-                .catch(() => {}))
+                .catch(() => { sinGuardar = true; return auth.setPersistence(firebase.auth.Auth.Persistence.NONE); })
+                .catch(() => { sinGuardar = true; }))
             .then(() => auth.signInWithEmailAndPassword(email, password))
             .then(async (cred) => {
+                // Si el navegador no deja guardar NADA, al pasar a otra pantalla se pierde la sesión y vuelve acá
+                // ("entra y se sale"): mejor avisar qué pasa y cómo arreglarlo.
+                if (sinGuardar || !almacenamientoDisponible()) {
+                    errorMsg.style.color = "#ff9f0a";
+                    errorMsg.innerHTML = "Tu contraseña está bien, pero este navegador <b>no deja guardar datos de rubikbolivia.com</b>, así que la sesión se pierde al cambiar de pantalla.<br><br>"
+                        + "En Chrome: tocá el candado al lado de la dirección → <b>Cookies y datos de sitios</b> → <b>Permitir</b>. "
+                        + "O ⋮ → Configuración → Configuración de sitios → Cookies de terceros / Datos de sitios → que no esté bloqueado rubikbolivia.com. "
+                        + "Revisá también que no esté en modo incógnito ni con el almacenamiento del celular lleno.";
+                    return;
+                }
                 window.location.href = await destinoDe(cred.user);
             })
             .catch(err => {
