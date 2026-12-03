@@ -26,6 +26,7 @@ const SERVICIOS = {
             "registrar_lectura_de_archivo", "buscar_base", "medicion_3d", "armar_borrador", "ver_borrador",
             "listar_requerimientos", "leer_requerimiento",
             "enviar_por_whatsapp", "enviar_por_mail",   // Kay envía; la oficina confirma con el usuario antes (functions/envios)
+            "guardar_en_base",   // precios que aprueba Renzo: solo materiales y mano_obra, sin reemplaza (ver acotarHerramientas)
         ],
         clientes: null,   // null = todos los clientes; un objeto {cid: nombre} lo limita a esos
     },
@@ -88,6 +89,13 @@ function acotarHerramientas(H, svc) {
     const llamar = async (almacen, uid, nombre, entrada) => {
         if (!permitidas.has(nombre)) return err(`La herramienta ${nombre} no está habilitada para este acceso.`);
         const e = entrada && typeof entrada === "object" && !Array.isArray(entrada) ? entrada : {};
+        // guardar_en_base con el token de servicio: solo precios de materiales y mano de obra, nunca borrar registros
+        // (reemplaza lo hace el dueño en la app). La confirmación dueño:<id> la sigue exigiendo la herramienta contra los
+        // mensajes del dueño de esa conversación.
+        if (nombre === "guardar_en_base") {
+            if (!["materiales", "mano_obra"].includes(e.nodo)) return err("Con este acceso, guardar_en_base solo guarda materiales o mano_obra.");
+            if (e.reemplaza != null && !(Array.isArray(e.reemplaza) && e.reemplaza.length === 0)) return err("Con este acceso no se pueden reemplazar (borrar) registros de la base: eso lo hace el dueño en la app.");
+        }
         if (!svc.clientes) return H.llamar(almacen, uid, nombre, e);   // todos los clientes: solo la lista blanca de herramientas
         const nombres = Object.values(svc.clientes).join(", ");
         if (nombre === "listar_clientes") {
