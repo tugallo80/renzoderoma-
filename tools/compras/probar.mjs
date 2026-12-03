@@ -282,6 +282,29 @@ prueba('limpiar la base con un precio REAL: parecidos y unificación (cinta LED 
     assert.equal(M['TRANSFORMADOR 12V 12 AMP'].p, 100, 'nada cambió con los rechazados');
 });
 
+prueba('dar de baja en la base algo inventado sin reemplazo: solo el dueño, copia completa en el historial', async () => {
+    const alm = base({ base_datos: {
+        proveedores: { NOM_X: { nombre: 'X', materiales: { 'MDF 5MM PLANCHA 1_22X2_44': { precio: 150 } } } },
+        materiales: { 'MDF 5MM PLANCHA 1_22X2_44': { n: 'MDF 5MM PLANCHA 1_22X2_44', u: 'plancha', p: 150, origen: 'agente' }, MDF_18_EGGER: { n: 'MDF 18 mm Egger', u: 'plancha', p: 599, mo_receta: [{ mo: 'CORTE_CNC', medida: 'm2' }] } },
+        mano_obra: { CORTE_CNC: { n: 'Corte CNC', u: 'm2', p: 30 }, PINTURA_VIEJA: { n: 'Pintura inventada', u: 'm2', p: 9 } },
+        equivalencias_vw: { e1: { vw: 'mdf 5', material: 'MDF 5MM PLANCHA 1_22X2_44' } },
+    } });
+    const baja = (b, q) => C.atender(alm, { accion: 'dar_de_baja', ...b }, q || { ...DUENO, via: 'whatsapp' });
+    err(await baja({ claves: ['MDF 5MM PLANCHA 1_22X2_44'], motivo: 'inventado' }, KAY), /Solo el dueño/);
+    err(await baja({ claves: ['MDF 5MM PLANCHA 1_22X2_44'] }), /motivo/);
+    err(await baja({ claves: ['NO_EXISTE'], motivo: 'x inventado' }), /No existe/);
+    err(await baja({ nodo: 'mano_obra', claves: ['CORTE_CNC'], motivo: 'no va más' }), /receta/);
+    const r = ok(await baja({ claves: ['MDF 5MM PLANCHA 1_22X2_44'], motivo: 'inventado: el MDF de 5 mm real todavía no está cargado' }));
+    assert.equal(r.dados_de_baja[0].equivalencias_quitadas, 1);
+    const D = alm.datos.base_datos;
+    assert.equal(D.materiales['MDF 5MM PLANCHA 1_22X2_44'], undefined); assert.ok(D.materiales.MDF_18_EGGER, 'lo demás queda');
+    assert.equal((D.equivalencias_vw || {}).e1, undefined); assert.equal((D.proveedores.NOM_X.materiales || {})['MDF 5MM PLANCHA 1_22X2_44'], undefined);
+    const h = Object.values(D.historial_cambios).find((x) => x.ruta === 'base_datos/materiales/MDF 5MM PLANCHA 1_22X2_44');
+    assert.equal(h.borrado.p, 150); assert.equal(h.equivalencias_quitadas.e1.vw, 'mdf 5'); assert.match(h.que, /sin reemplazo/);
+    ok(await baja({ nodo: 'mano_obra', claves: ['PINTURA_VIEJA'], motivo: 'inventada' }));
+    assert.equal(D.mano_obra.PINTURA_VIEJA, undefined);
+});
+
 let n = 0;
 for (const [nombre, fn] of pruebas) {
     try { await fn(); n++; console.log('ok  ', nombre); }

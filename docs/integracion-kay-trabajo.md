@@ -44,6 +44,11 @@ detalle, cantidad, unidad y precio, y foto del recibo). Vence a los 30 días y s
 2026-11-21: **gastos de funcionamiento del taller**: `registrar_compra` acepta `categoria` (alquiler, mantenimiento, herramientas,
 servicios, otros; sin cid/pid) y hay `gastos_funcionamiento { mes? }` (lectura). `balance_mensual` separa compras de proyectos,
 funcionamiento y sin clasificar. Detalle en `docs/sesiones/07-compras.md`.
+2026-12-03: **Dar de baja en la base lo que no tiene reemplazo** — `dar_de_baja_base {nodo?: materiales|mano_obra, claves,
+motivo, registrado_por}` (solo el dueño, con su sí): borra lo inventado o que ya no existe, con copia completa en el historial
+(recuperable) junto con sus equivalencias y precios por proveedor. Una mano de obra que usa la receta de un material no se
+borra. Para repetidos del mismo producto se sigue usando `actualizar_precios_base` con `reemplaza`. En el conector (Claude):
+`borrar_de_base` con `dueño:<id>`.
 2026-12-03: **Limpiar la base con precios reales desde WhatsApp** (decisión del dueño: lo que viene de una compra o factura
 es el precio REAL; lo parecido que inventaba la IA de antes está repetido o desactualizado). `similares_base {material |
 clave}` → candidatos parecidos (los números —medidas, voltios, amperes— tienen que coincidir). `actualizar_precios_base`

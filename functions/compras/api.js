@@ -43,7 +43,7 @@ const VIAS = ["app", "whatsapp", "agente", "migracion"];
 /** Nodos de la base que toca este módulo (crearAlmacen los verifica en cada lectura y escritura). */
 const RUTAS = [
     /^compras(\/|$)/, /^compras_idem(\/|$)/, /^compras_facturadas(\/|$)/,
-    /^base_datos\/proveedores(\/|$)/, /^base_datos\/proveedores_alias(\/|$)/, /^base_datos\/materiales(\/|$)/, /^base_datos\/historial_cambios\/[^/]+$/, /^base_propuestas\/[^/]+$/, /^base_datos\/equivalencias_vw(\/|$)/,
+    /^base_datos\/proveedores(\/|$)/, /^base_datos\/proveedores_alias(\/|$)/, /^base_datos\/materiales(\/|$)/, /^base_datos\/historial_cambios\/[^/]+$/, /^base_propuestas\/[^/]+$/, /^base_datos\/equivalencias_vw(\/|$)/, /^base_datos\/mano_obra(\/|$)/,
     /^proyectos\/[^/]+\/[^/]+\/(nombre|estado|monto_cierre|gasto_total|gastos_adicionales_compras|historial_compras|licitaciones)(\/|$)/,
     /^proyectos\/[^/]+$/, /^clientes$/, /^ingresos$/, /^cobros$/, /^cancheos$/,
 ];
@@ -564,6 +564,12 @@ async function atender(almacen, cuerpo, quien) {
             case "funcionamiento": return { status: 200, cuerpo: await funcionamiento(almacen, b) };
             case "actualizar_precios": return { status: 200, cuerpo: await actualizarPrecios(almacen, b, quien) };
             case "similares_base": return { status: 200, cuerpo: await similaresBase(almacen, b) };
+            case "dar_de_baja": {
+                const q = limpiarQuien(quien);
+                if (q.rol !== "dueño") falla("Solo el dueño da de baja registros de la base.", 403);
+                try { return { status: 200, cuerpo: await require("../base/baja").darDeBaja(almacen, b, q.nombre || q.rol, { via: q.via || null }) }; }
+                catch (e) { if (e.status) falla(e.message, e.status); throw e; }
+            }
             // balance_proyecto pasó a functions/proyectos/finanzas.js (fórmula única, Sesión 9 Lote 2)
             default: throw new ErrorPedido("Acción desconocida.");
         }

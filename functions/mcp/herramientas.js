@@ -675,6 +675,11 @@ const HERRAMIENTAS = [
         async correr(almacen, uid, e) { await proyecto(almacen, e, true); return correrDelAgente("guardar_en_base", almacen, uid, e, sinProyecto(e)); },
     },
     {
+        def: Object.assign({}, defAgente("borrar_de_base"), { title: "Dar de baja en la base", inputSchema: conProyecto(defAgente("borrar_de_base").input_schema, true), description: defAgente("borrar_de_base").description + NOTA_ORIGEN }),
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+        async correr(almacen, uid, e) { await proyecto(almacen, e, true); return correrDelAgente("borrar_de_base", almacen, uid, e, sinProyecto(e)); },
+    },
+    {
         def: (() => {
             const d = JSON.parse(JSON.stringify(defAgente("memoria")));
             d.input_schema.properties.accion.enum = ["anotar", "leer"];   // borrar: desde ⚙ en la app
