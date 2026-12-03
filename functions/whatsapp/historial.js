@@ -37,4 +37,29 @@ async function guardarHistorial(db, phone, textUser, textBot, nombre, rol) {
   await db.ref("/whatsapp_historial/" + phone + "/meta").update(metaHistorial({nombre, rol, textUser, textBot, ts}));
 }
 
-module.exports = {sinUndefined, metaHistorial, guardarHistorial};
+/** Cuántos mensajes previos van al prompt si no se pide otra cantidad. */
+const N_HISTORIAL = 10;
+
+/**
+ * Los últimos n mensajes del número, como LISTA [{role: "user" | "model", content}] (lo que espera buildPrompt). Antes
+ * devolvía texto y se llamaba sin n: limitToLast(undefined) fallaba y el bot nunca usaba la conversación previa.
+ * Nunca tira: ante cualquier error devuelve [] (el historial no puede frenar la respuesta).
+ */
+async function leerHistorial(db, phone, n) {
+  const lim = Number.isInteger(n) && n > 0 ? Math.min(n, 50) : N_HISTORIAL;
+  try {
+    const snap = await db.ref("/whatsapp_historial/" + phone + "/mensajes").orderByChild("ts").limitToLast(lim).get();
+    if (!snap || !snap.exists()) return [];
+    const lista = [];
+    snap.forEach((h) => {
+      const d = h.val() || {};
+      lista.push({role: d.role === "user" ? "user" : "model", content: texto(d.text)});
+    });
+    return lista;
+  } catch (e) {
+    console.warn("[whatsapp] no se pudo leer el historial:", e.message);
+    return [];
+  }
+}
+
+module.exports = {sinUndefined, metaHistorial, guardarHistorial, leerHistorial, N_HISTORIAL};

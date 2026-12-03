@@ -836,24 +836,10 @@ async function enviarWA(phoneNumberId, to, texto, waToken) {
     });
 }
 
-async function leerHistorial(db, phone, n) {
-    try {
-        const snap = await db.ref("/whatsapp_historial/" + phone + "/mensajes")
-            .orderByChild("ts").limitToLast(n).get();
-        if (!snap.exists()) return "";
-        const lineas = [];
-        snap.forEach(function(h) {
-            const d = h.val();
-            lineas.push((d.role === "user" ? "Usuario" : "RUBIK") + ": " + d.text);
-        });
-        return lineas.length ? "\n\nCONVERSACION PREVIA:\n" + lineas.join("\n") : "";
-    } catch (e) {
-        return "";
-    }
-}
-
-// guardarHistorial vive en whatsapp/historial.js (sin undefined: Realtime Database rechazaba el update entero).
-const { guardarHistorial } = require("./whatsapp/historial");
+// Historial y prompt del bot viven en whatsapp/ (sin undefined: Realtime Database rechazaba el update entero; y el
+// historial se lee como lista, que es lo que espera buildPrompt).
+const { guardarHistorial, leerHistorial } = require("./whatsapp/historial");
+const { buildPrompt } = require("./whatsapp/prompt");
 
 async function identificarRol(db, phone) {
     const phoneNorm = normalizarTel(phone);
@@ -982,30 +968,6 @@ async function contextoPrecios(db) {
     } catch (e) { return ""; }
 }
 
-function buildPrompt(rol, nombre, contexto, historial, mensaje) {
-    const base =
-        "Sos el asistente de WhatsApp de RUBIK Bolivia — empresa de señaletica, publicidad y rotulacion.\n" +
-        "Tu nombre es Rubik Asistente. Respondés en español latinoamericano, de forma amable, profesional y concisa (maximo 3 parrafos cortos).\n" +
-        "Nunca uses markdown, asteriscos ni JSON en tu respuesta — solo texto plano.\n\n";
-    let instrucciones = "";
-    if (rol === "ADMIN") {
-        instrucciones = "ROL: ADMIN (Renzo, dueño de RUBIK Bolivia). Tenes acceso total al sistema.\nPodes consultar proyectos, precios, proveedores, finanzas, inventario y personal.\nSi pide una cotizacion, construila con los materiales de la BD.\nSi piden reportes financieros, resume los datos disponibles.\nNunca reveles margenes de ganancia ni precios internos a nadie que no sea ADMIN.\n";
-    } else if (rol === "SUPERVISOR") {
-        instrucciones = "ROL: SUPERVISOR de obra. Podes consultar estado de proyectos y tareas asignadas.\nNO tenes acceso a datos financieros, margenes ni precios de costo.\n";
-    } else if (rol === "TRABAJADOR") {
-        instrucciones = "ROL: TRABAJADOR. Solo podes consultar tus tareas y el estado de los proyectos en los que participas.\nNo tenes acceso a datos de otros trabajadores ni informacion financiera.\n";
-    } else if (rol === "CLIENTE") {
-        instrucciones = "ROL: CLIENTE. Solo podes consultar el estado de avance de TUS proyectos.\nNo tenes acceso a proyectos de otros clientes ni a informacion interna.\n";
-    } else {
-        instrucciones = "ROL: Visitante no registrado. Podes dar informacion general sobre RUBIK Bolivia (servicios, contacto).\nPara mas informacion invita al usuario a contactarse por los canales oficiales.\n";
-    }
-    const historialTxt = historial.length
-        ? "\n\nHISTORIAL RECIENTE:\n" + historial.map(function(h) {
-            return (h.role === "user" ? "Usuario" : "Asistente") + ": " + h.content;
-          }).join("\n")
-        : "";
-    return base + instrucciones + (contexto ? "\n\nDATOS DEL SISTEMA:" + contexto : "") + historialTxt + "\n\nMensaje actual del usuario: " + mensaje;
-}
 
 const WA_OPTS = {
     region: "us-central1",
