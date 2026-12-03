@@ -285,6 +285,43 @@ prueba('buscar_base y guardar_en_base: lo mismo que el agente, con la confirmaci
     assert.ok(Object.values(ent.almacen.datos.base_datos.historial_cambios).some((h) => h.ruta === 'base_datos/materiales/LONA_DEMO'));
 });
 
+prueba('guardar_en_base con el token de la oficina: solo materiales y mano_obra, sin reemplaza, con la aprobación del dueño', async () => {
+    const SV = require('../../functions/mcp/servicio.js');
+    const ent = crearEntorno();
+    const svc = Object.assign({ nombre: 'oficina' }, SV.SERVICIOS.oficina);
+    const T = SV.acotarHerramientas(H, svc);
+    assert.ok(T.definiciones().some((d) => d.name === 'guardar_en_base'));
+    const ll = async (n, e) => { const r = await T.llamar(ent.almacen, svc.uid, n, e); return { error: !!r.isError, txt: r.content[0].text, json: (() => { try { return JSON.parse(r.content[0].text); } catch (x) { return null; } })() }; };
+    const { json: ab } = await ll('abrir_cotizacion', { cid: 'cliDemo', pid: 'proyDemo' });
+    const C = { cid: 'cliDemo', pid: 'proyDemo', conv: ab.conv };
+    const dato = { nodo: 'materiales', clave: 'MDF_18', datos: { p: 275 } };
+    const antes = ent.almacen.datos.base_datos.materiales.MDF_18.p;
+    // sin la aprobación del dueño registrada en la conversación → error
+    const sin = await ll('guardar_en_base', { ...C, ...dato, confirmacion: 'dueño:-Knada' });
+    assert.ok(sin.error, 'sin dueño:<id> válido');
+    assert.ok((await ll('guardar_en_base', { ...C, ...dato })).error, 'sin confirmación');
+    const { json: m } = await ll('registrar_mensaje_del_dueno', { ...C, texto: 'Aprobado: MDF 18 mm a 275 Bs la plancha (Ferretería Demo)' });
+    // con reemplaza → error, aunque la aprobación sea válida
+    const rep = await ll('guardar_en_base', { ...C, ...dato, reemplaza: ['CANTO_PVC'], confirmacion: m.origen });
+    assert.ok(rep.error && /reemplazar/.test(rep.txt), rep.txt);
+    assert.ok(ent.almacen.datos.base_datos.materiales.CANTO_PVC, 'no se borró nada');
+    // nodos que no son materiales ni mano_obra → error
+    for (const nodo of ['oficios', 'rendimientos', 'receta']) {
+        const r = await ll('guardar_en_base', { ...C, nodo, clave: 'MDF_18', datos: { nombre: 'x' }, confirmacion: m.origen });
+        assert.ok(r.error && /materiales o mano_obra/.test(r.txt), nodo);
+    }
+    assert.equal(ent.almacen.datos.base_datos.materiales.MDF_18.p, antes, 'nada cambió hasta acá');
+    // materiales con la aprobación del dueño → guarda y deja historial
+    const g = await ll('guardar_en_base', { ...C, ...dato, confirmacion: m.origen });
+    assert.equal(g.error, false, g.txt);
+    assert.equal(ent.almacen.datos.base_datos.materiales.MDF_18.p, 275);
+    const h = Object.values(ent.almacen.datos.base_datos.historial_cambios).find((x) => x.ruta === 'base_datos/materiales/MDF_18');
+    assert.ok(h); assert.deepEqual(h.cambios.p, { antes, despues: 275 }); assert.equal(h.confirmacion, m.origen, 'el historial apunta al mensaje del dueño con la aprobación');
+    // mano_obra también, y reemplaza vacío no molesta
+    assert.equal((await ll('guardar_en_base', { ...C, nodo: 'mano_obra', clave: 'CARPINTERIA', datos: { p: 85 }, reemplaza: [], confirmacion: m.origen })).error, false);
+    assert.equal(ent.almacen.datos.base_datos.mano_obra.CARPINTERIA.p, 85);
+});
+
 prueba('ajustar una cotización vieja: listar_cotizaciones y retomar la conversación principal desde un ítem', async () => {
     const ent = crearEntorno();
     const { n, item } = await cotizacionViejaDeLaApp(ent);
@@ -982,7 +1019,7 @@ prueba('envíos de Kay: enviar_por_whatsapp y enviar_por_mail con confirmación,
 
 // ------------------------------------------------------------------ correr
 let bien = 0;
-prueba('token de servicio (oficina): formato, secreto, 14 herramientas (sin aplicar ni asignar); todos los clientes o una lista', async () => {
+prueba('token de servicio (oficina): formato, secreto, 15 herramientas (sin aplicar ni asignar); todos los clientes o una lista', async () => {
     const SV = require('../../functions/mcp/servicio.js');
     const ent = crearEntorno();
     const STR = '-OwsVUU9wnT_iVM5jQ9S';
@@ -1007,8 +1044,8 @@ prueba('token de servicio (oficina): formato, secreto, 14 herramientas (sin apli
     const T = SV.acotarHerramientas(H, svc);
     const nombres = T.definiciones().map((d) => d.name).sort();
     assert.deepEqual(nombres, [...SV.SERVICIOS.oficina.herramientas].sort());
-    assert.equal(nombres.length, 14, '12 de cotización y requerimientos + 2 envíos de Kay');
-    for (const n of ['aplicar_al_presupuesto', 'nueva_version', 'asignar_requerimiento', 'crear_cliente', 'cambiar_estado_proyecto', 'guardar_en_base']) {
+    assert.equal(nombres.length, 15, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base');
+    for (const n of ['aplicar_al_presupuesto', 'nueva_version', 'asignar_requerimiento', 'crear_cliente', 'cambiar_estado_proyecto']) {
         assert.ok(!nombres.includes(n), n); assert.ok((await ll(T, n, { cid: STR, pid: 'pS' })).error, n);
     }
     ent.almacen.datos.clientes[STR].espacio = 'sociedad';
