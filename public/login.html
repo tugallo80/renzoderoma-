@@ -285,7 +285,13 @@
         const preSignOut = (cur && cur.isAnonymous) ? auth.signOut() : Promise.resolve();
 
         preSignOut
-            .then(() => auth.setPersistence(tipopersistencia))
+            // Algunos celulares (app o navegador con el almacenamiento bloqueado) no aceptan guardar la sesión:
+            // auth/unsupported-persistence-type. Se prueba la elegida, después la de esta pestaña y, si no, sin guardar;
+            // nunca frena el ingreso.
+            .then(() => auth.setPersistence(tipopersistencia)
+                .catch(() => auth.setPersistence(firebase.auth.Auth.Persistence.SESSION))
+                .catch(() => auth.setPersistence(firebase.auth.Auth.Persistence.NONE))
+                .catch(() => {}))
             .then(() => auth.signInWithEmailAndPassword(email, password))
             .then(async (cred) => {
                 window.location.href = await destinoDe(cred.user);
