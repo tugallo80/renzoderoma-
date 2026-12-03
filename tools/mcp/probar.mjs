@@ -322,6 +322,25 @@ prueba('guardar_en_base con el token de la oficina: solo materiales y mano_obra,
     assert.equal(ent.almacen.datos.base_datos.mano_obra.CARPINTERIA.p, 85);
 });
 
+prueba('borrar_de_base: dar de baja sin reemplazo, solo con la confirmación del dueño', async () => {
+    const ent = crearEntorno();
+    const { conv } = await ok(ent, 'abrir_cotizacion', { cid: 'cliDemo', pid: 'proyDemo' });
+    const C = { cid: 'cliDemo', pid: 'proyDemo', conv };
+    const pedido = { ...C, nodo: 'materiales', claves: ['CANTO_PVC'], motivo: 'inventado, no lo usamos' };
+    assert.equal((await llamar(ent, 'borrar_de_base', { ...pedido, confirmacion: 'dueño:-Knada' })).error, true);
+    assert.ok(ent.almacen.datos.base_datos.materiales.CANTO_PVC);
+    const m = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'Borrá el canto PVC, es inventado' });
+    const r = await ok(ent, 'borrar_de_base', { ...pedido, confirmacion: m.origen });
+    assert.equal(r.dados_de_baja[0].clave, 'CANTO_PVC');
+    assert.equal(ent.almacen.datos.base_datos.materiales.CANTO_PVC, undefined);
+    const h = Object.values(ent.almacen.datos.base_datos.historial_cambios).find((x) => x.ruta === 'base_datos/materiales/CANTO_PVC');
+    assert.equal(h.borrado.n, 'Canto PVC blanco'); assert.equal(h.confirmacion, m.origen);
+    assert.ok(ent.almacen.datos.base_datos.materiales.MDF_18, 'lo demás queda');
+    // el token de la oficina no la tiene
+    const SV = require('../../functions/mcp/servicio.js');
+    assert.ok(!SV.acotarHerramientas(H, Object.assign({ nombre: 'oficina' }, SV.SERVICIOS.oficina)).definiciones().some((d) => d.name === 'borrar_de_base'));
+});
+
 prueba('ajustar una cotización vieja: listar_cotizaciones y retomar la conversación principal desde un ítem', async () => {
     const ent = crearEntorno();
     const { n, item } = await cotizacionViejaDeLaApp(ent);

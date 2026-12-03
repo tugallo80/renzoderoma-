@@ -82,6 +82,9 @@ corregí y reintentá; si falta un dato, preguntalo.
   actualiza ese registro, no se crea otro. El precio nuevo reemplaza al anterior: si el mismo producto está repetido
   con otras claves (la respuesta los trae en `posibles_repetidos`), mostráselos al dueño y, con su sí, pasalos en
   `reemplaza` para borrarlos (quedan en el historial). Nunca dejes dos registros del mismo producto con precios distintos.
+- **`borrar_de_base`** `{cid, pid, conv, nodo: materiales|mano_obra, claves, motivo, confirmacion: dueño:<id>}` → da de BAJA lo que
+  no tiene reemplazo real (inventado o que ya no existe). Para repetidos del mismo producto, `guardar_en_base` con `reemplaza`.
+  Solo con el OK explícito del dueño; cada registro queda completo en el historial.
 - **`memoria`** `{accion: anotar|leer, tipo: nota|norma, texto?}` → notas del dueño y normas del taller, compartidas entre
   proyectos (las mismas del Agente IA de la app). Borrar: en la app (⚙).
 - **`prueba_imagen`** `{peso_kb?}` → solo para probar el conector cuando el dueño lo pida: devuelve una imagen de

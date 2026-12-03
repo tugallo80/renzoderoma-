@@ -410,6 +410,34 @@ Operaciones (campo "op"):
     },
     {
         def: {
+            name: "borrar_de_base",
+            description: "Da de BAJA materiales o mano de obra de la base que NO tienen reemplazo (inventados o que ya no existen). Para repetidos del mismo producto usá guardar_en_base con reemplaza (unifica). Solo con la confirmación explícita del dueño en este chat (dueño:<id> del mensaje donde lo pide o aprueba). Nada se pierde: cada registro queda completo en el historial, con sus equivalencias y precios por proveedor. Una mano de obra que usa la receta de un material no se borra.",
+            input_schema: {
+                type: "object",
+                properties: {
+                    nodo: { type: "string", enum: ["materiales", "mano_obra"] },
+                    claves: { type: "array", items: { type: "string" }, description: "Claves tal cual las devolvió buscar_base (lo que va después de base:<nodo>/)." },
+                    motivo: { type: "string", description: "Por qué (ej. «inventado: el MDF de 5 mm real todavía no está cargado»)." },
+                    confirmacion: { type: "string", description: "dueño:<id del mensaje donde el dueño lo confirma>." },
+                },
+                required: ["nodo", "claves", "motivo", "confirmacion"],
+            },
+        },
+        soloConector: true,
+        progreso: "Dando de baja en la base…",
+        async correr(ctx, e) {
+            const v = await contexto(ctx);
+            const o = N.parsearOrigen(e.confirmacion);
+            if (!o || o.tipo !== "dueño" || !v.mensajesDueno[o.ref.split(/\s/)[0]]) throw new Error("hace falta la confirmación del dueño: dueño:<id de su mensaje>");
+            try {
+                const r = await require("../base/baja").darDeBaja(ctx.almacen, e, ctx.uid || null, { confirmacion: o.texto, proyecto: `${ctx.cid}/${ctx.pid}` });
+                ctx._base = null;
+                return r;
+            } catch (err) { throw new Error(err.message); }
+        },
+    },
+    {
+        def: {
             name: "memoria",
             description: "Memoria simple del agente, compartida entre proyectos (/agente_memoria). tipo \"nota\": correcciones y decisiones del dueño (cómo cobra algo, qué no le gusta). tipo \"norma\": cómo construye este taller, cuando el dueño corrige o confirma un criterio constructivo (\"nuestros bastidores llevan tubo 20×40 con travesaño cada 1 m\"); usá las normas en las próximas propuestas. Una idea corta por entrada, sin datos confidenciales del cliente. También podés leer o borrar.",
             input_schema: {
@@ -525,12 +553,13 @@ Operaciones (campo "op"):
 
 function definiciones() {
     // Orden fijo (la caché depende del prefijo exacto). eager_input_streaming: se valida acá.
-    return HERRAMIENTAS.map((h) => Object.assign({}, h.def, { eager_input_streaming: true }));
+    // soloConector: las usa Claude por el conector (functions/mcp), no el Agente IA de la app (no cambia su caché).
+    return HERRAMIENTAS.filter((h) => !h.soloConector).map((h) => Object.assign({}, h.def, { eager_input_streaming: true }));
 }
 
 /** Ejecuta un bloque tool_use y devuelve el tool_result (nunca tira: los errores vuelven como is_error). */
 async function ejecutar(ctx, bloque) {
-    const h = HERRAMIENTAS.find((x) => x.def.name === bloque.name);
+    const h = HERRAMIENTAS.find((x) => x.def.name === bloque.name && !x.soloConector);   // las soloConector no las ejecuta el Agente IA de la app
     const res = (contenido, error) => ({ type: "tool_result", tool_use_id: bloque.id, content: typeof contenido === "string" ? contenido : JSON.stringify(contenido), ...(error ? { is_error: true } : {}) });
     if (!h) return res(`No existe la herramienta ${bloque.name}.`, true);
     if (!bloque.input || typeof bloque.input !== "object" || Array.isArray(bloque.input)) {

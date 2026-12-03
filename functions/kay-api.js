@@ -518,6 +518,14 @@ const ACCIONES = {
             + "Los reemplazados se borran con copia completa en el historial; el real hereda lo que solo tenían ellos y se reapuntan equivalencias y precios por proveedor.",
         ejecutar: (p) => compras("actualizar_precios", p),
     },
+    dar_de_baja_base: {
+        soloLectura: false,
+        descripcion: "Da de BAJA materiales o mano de obra de la base que NO tienen reemplazo real (inventados o que ya no existen). Para repetidos del mismo "
+            + "producto usá actualizar_precios_base con reemplaza (unifica). PEDÍ EL SÍ DEL DUEÑO ANTES, mostrándole qué se borra (clave, nombre, precio). "
+            + "{ nodo?: materiales | mano_obra, claves: [claves de buscar_base], motivo, registrado_por } → { dados_de_baja }. Cada uno queda completo en el historial "
+            + "(recuperable), con sus equivalencias y precios por proveedor. Solo el dueño.",
+        ejecutar: (p) => compras("dar_de_baja", p),
+    },
     similares_base: {
         soloLectura: true,
         descripcion: "Materiales PARECIDOS en la base (mismo producto con otro nombre, repetidos que inventaba la IA de antes) para limpiarla "

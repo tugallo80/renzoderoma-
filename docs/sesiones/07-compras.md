@@ -143,3 +143,12 @@ es el real**; lo parecido está repetido o desactualizado. Desde WhatsApp (Kay),
 `reemplaza` borra los repetidos con su copia completa en `base_datos/historial_cambios` (`borrado`, `reemplazado_por`), el
 material real hereda lo que solo tenían ellos (receta de mano de obra, espesor, plancha…) y se reapuntan
 `equivalencias_vw` y los precios por proveedor. Solo el dueño. Prueba: `tools/compras` (cinta LED y transformador 5 A).
+
+### Dar de baja sin reemplazo (03/12)
+
+Lo inventado que no tiene un equivalente real (ej. "MDF 5MM PLANCHA 1.22X2.44") no se podía borrar: solo se borraba un
+registro si otro lo reemplazaba. Ahora: `functions/base/baja.js` (`darDeBaja`), por Kay `dar_de_baja_base` (compras
+`dar_de_baja`, solo el dueño) y por el conector `borrar_de_base` (con `dueño:<id>`; el Agente IA de la app no la tiene).
+Cada registro queda completo en `base_datos/historial_cambios` (`borrado`, `equivalencias_quitadas`,
+`precios_proveedor_quitados`). Una mano de obra que está en la receta de un material no se borra (hay que cambiar esas
+recetas antes).
