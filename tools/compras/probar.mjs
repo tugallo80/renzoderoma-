@@ -237,6 +237,51 @@ prueba('factura de un SOCIO de la sociedad: costo real del proyecto y propuesta 
     assert.equal(D.base_datos.materiales['MDF 18MM'].p, 360, 'el dueño sí actualiza');
 });
 
+prueba('limpiar la base con un precio REAL: parecidos y unificación (cinta LED y transformador 5A)', async () => {
+    const alm = base({ base_datos: {
+        proveedores: { NOM_LUMED: { nombre: 'LUMED', materiales: { 'TRANSFORMADOR_12V_5_AMP_': { precio: 44, und: 'pza' } } } },
+        materiales: {
+            CINTA_LED_BLANCA_12V: { n: 'cinta led blanca 12v', u: 'rollo 5m', p: 45 },
+            'CINTA_LED_BLANCA_12V_(ROLLO_5M)': { n: 'cinta led blanca 12v (rollo 5m)', u: 'rollo', p: 45, origen: 'agente' },
+            'ROLLO DE CINTA LED 12V SMD (5MT)': { n: 'ROLLO DE CINTA LED 12V SMD (5MT)', u: 'rollo', p: 45, mo_receta: [{ mo: 'ELECTRICISTA', medida: 'ml' }] },
+            'CINTA LED 12V EXTERIOR': { n: 'CINTA LED 12V EXTERIOR', u: 'ml', p: 25 },
+            'TRANSFORMADOR 12V 5 AMP': { n: 'TRANSFORMADOR 12V 5 AMP.', u: 'pza', p: 45 },
+            'TRANSFORMADOR_12V_5_AMP_': { n: 'TRANSFORMADOR 12V 5 AMP.', u: 'pza', p: 45, espesor_mm: null },
+            'TRANSFORMADOR 12V 12 AMP': { n: 'TRANSFORMADOR 12V 12 AMP.', u: 'pza', p: 100 },
+        },
+        equivalencias_vw: { e1: { vw: 'fuente 5a', material: 'TRANSFORMADOR_12V_5_AMP_' } },
+    } });
+    const sim = (b) => C.atender(alm, { accion: 'similares_base', ...b }, DUENO).then((r) => r.cuerpo);
+    const t = await sim({ material: 'transformador de 5A metálico' });
+    assert.deepEqual(t.parecidos.map((x) => x.clave).sort(), ['TRANSFORMADOR 12V 5 AMP', 'TRANSFORMADOR_12V_5_AMP_'], 'el de 12 A no es el mismo');
+    const c = await sim({ clave: 'CINTA_LED_BLANCA_12V' });
+    assert.ok(c.parecidos.some((x) => x.clave === 'CINTA_LED_BLANCA_12V_(ROLLO_5M)'));
+    const ap = (b, q) => C.atender(alm, { accion: 'actualizar_precios', ...b }, q || { ...DUENO, via: 'whatsapp' });
+    const r = ok(await ap({ proveedor: { nombre: 'LUMED' }, fuente: 'compra WhatsApp', precios: [
+        { clave: 'CINTA_LED_BLANCA_12V', precio: 45, nombre: 'Cinta LED blanca 12V (rollo 5 m)', reemplaza: ['CINTA_LED_BLANCA_12V_(ROLLO_5M)', 'ROLLO DE CINTA LED 12V SMD (5MT)'] },
+        { clave: 'TRANSFORMADOR 12V 5 AMP', precio: 50, reemplaza: ['TRANSFORMADOR_12V_5_AMP_'] },
+    ] }));
+    assert.equal(r.unificados, 3);
+    const M = alm.datos.base_datos.materiales;
+    assert.equal(M.CINTA_LED_BLANCA_12V.n, 'Cinta LED blanca 12V (rollo 5 m)');
+    assert.deepEqual(M.CINTA_LED_BLANCA_12V.mo_receta, [{ mo: 'ELECTRICISTA', medida: 'ml' }], 'hereda la receta del repetido');
+    assert.equal(M['CINTA_LED_BLANCA_12V_(ROLLO_5M)'], undefined); assert.equal(M['ROLLO DE CINTA LED 12V SMD (5MT)'], undefined);
+    assert.equal(M['CINTA LED 12V EXTERIOR'].p, 25, 'lo que no se nombró no se toca');
+    assert.equal(M['TRANSFORMADOR 12V 5 AMP'].p, 50); assert.equal(M['TRANSFORMADOR_12V_5_AMP_'], undefined);
+    assert.equal(M['TRANSFORMADOR 12V 12 AMP'].p, 100);
+    assert.equal(alm.datos.base_datos.equivalencias_vw.e1.material, 'TRANSFORMADOR 12V 5 AMP', 'la equivalencia apunta al real');
+    const P = alm.datos.base_datos.proveedores.NOM_LUMED.materiales;
+    assert.equal(P['TRANSFORMADOR 12V 5 AMP'].precio, 50); assert.equal(P['TRANSFORMADOR_12V_5_AMP_'], undefined);
+    const H = Object.values(alm.datos.base_datos.historial_cambios);
+    const borrado = H.find((h) => h.ruta === 'base_datos/materiales/ROLLO DE CINTA LED 12V SMD (5MT)');
+    assert.equal(borrado.reemplazado_por, 'CINTA_LED_BLANCA_12V'); assert.equal(borrado.borrado.n, 'ROLLO DE CINTA LED 12V SMD (5MT)', 'copia completa para recuperarlo');
+    // reglas
+    err(await ap({ precios: [{ clave: 'CINTA LED 12V EXTERIOR', precio: 26, reemplaza: ['NO_EXISTE'] }] }), /no existe/);
+    err(await ap({ precios: [{ clave: 'CINTA LED 12V EXTERIOR', precio: 26, reemplaza: ['TRANSFORMADOR 12V 12 AMP'] }, { clave: 'TRANSFORMADOR 12V 12 AMP', precio: 1 }] }), /dos veces|repetida/);
+    err(await ap({ precios: [{ clave: 'CINTA LED 12V EXTERIOR', precio: 26, reemplaza: ['TRANSFORMADOR 12V 12 AMP'] }] }, KAY), /Solo el dueño/);
+    assert.equal(M['TRANSFORMADOR 12V 12 AMP'].p, 100, 'nada cambió con los rechazados');
+});
+
 let n = 0;
 for (const [nombre, fn] of pruebas) {
     try { await fn(); n++; console.log('ok  ', nombre); }

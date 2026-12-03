@@ -44,6 +44,12 @@ detalle, cantidad, unidad y precio, y foto del recibo). Vence a los 30 días y s
 2026-11-21: **gastos de funcionamiento del taller**: `registrar_compra` acepta `categoria` (alquiler, mantenimiento, herramientas,
 servicios, otros; sin cid/pid) y hay `gastos_funcionamiento { mes? }` (lectura). `balance_mensual` separa compras de proyectos,
 funcionamiento y sin clasificar. Detalle en `docs/sesiones/07-compras.md`.
+2026-12-03: **Limpiar la base con precios reales desde WhatsApp** (decisión del dueño: lo que viene de una compra o factura
+es el precio REAL; lo parecido que inventaba la IA de antes está repetido o desactualizado). `similares_base {material |
+clave}` → candidatos parecidos (los números —medidas, voltios, amperes— tienen que coincidir). `actualizar_precios_base`
+acepta por renglón `nombre` (nombre limpio) y `reemplaza: [claves]`: con el OK del dueño, el precio real queda en un solo
+material y los repetidos se unifican ahí (se borran con copia completa en el historial; el real hereda receta, espesor,
+etc., y se reapuntan equivalencias y precios por proveedor). Flujo en `docs/sesiones/07-compras.md`.
 2026-12-01: **Envíos de Kay pedidos por el conector** — herramientas `enviar_por_whatsapp` y `enviar_por_mail` (la oficina las usa
 con su token, después de confirmar con el usuario). Rubik registra el pedido (`envios_kay`) y le manda a Kay un aviso
 `enviar_whatsapp` / `enviar_mail` (datos: `envio_id`, `destino`, `asunto`, `mensaje`, `archivo`). Kay lo envía desde su número o

@@ -509,12 +509,21 @@ const ACCIONES = {
     },
     actualizar_precios_base: {
         soloLectura: false,
-        descripcion: "Actualiza precios de MATERIALES de la base de Rubik con una cotización o lista de precios de un proveedor (sin compra). "
-            + "PEDÍ EL SÍ DEL DUEÑO ANTES, mostrándole antes → después. Primero buscá cada material con buscar_base (usar_conector) para tener su clave: "
-            + "{ precios: [{clave (la de buscar_base, tiene que existir), precio, unidad?} | {nuevo: true, material, unidad, precio} (solo si no está en la base)], "
-            + "proveedor?: {nombre, nit?} (tiene que estar en Proveedores), fuente?: \"cotización WhatsApp\", fecha?: AAAA-MM-DD, registrado_por } "
-            + "→ { actualizados, cambios: [{clave, material, antes, despues, variacion_pct, nuevo}] }. Deja historial de cada cambio.",
+        descripcion: "Actualiza precios de MATERIALES de la base de Rubik con precios REALES (una compra, una factura o una cotización de proveedor) y LIMPIA la base: "
+            + "unifica los repetidos o inventados en el material real. PEDÍ EL SÍ DEL DUEÑO ANTES, mostrándole antes → después y qué se unifica. "
+            + "Antes: buscar_base (usar_conector) para la clave y similares_base para los parecidos. "
+            + "{ precios: [{clave (la de buscar_base, tiene que existir), precio, unidad?, nombre? (nombre limpio), reemplaza?: [claves de los repetidos que el dueño confirmó]} "
+            + "| {nuevo: true, material, unidad, precio, reemplaza?} (solo si no está en la base)], proveedor?: {nombre, nit?} (tiene que estar en Proveedores), "
+            + "fuente?: \"compra WhatsApp\", fecha?: AAAA-MM-DD, registrado_por } → { actualizados, unificados, cambios: [{clave, material, antes, despues, variacion_pct, nuevo, unificados?}] }. "
+            + "Los reemplazados se borran con copia completa en el historial; el real hereda lo que solo tenían ellos y se reapuntan equivalencias y precios por proveedor.",
         ejecutar: (p) => compras("actualizar_precios", p),
+    },
+    similares_base: {
+        soloLectura: true,
+        descripcion: "Materiales PARECIDOS en la base (mismo producto con otro nombre, repetidos que inventaba la IA de antes) para limpiarla "
+            + "{ material: \"cinta led blanca 12v rollo 5m\" | clave, limite? } → { parecidos: [{clave, n, u, p, fecha_mod, origen, sim}] }. "
+            + "Los números (medidas, voltios, amperes) tienen que coincidir. Son candidatos: mostrale al dueño cuáles son el mismo producto antes de unificar.",
+        ejecutar: (p) => compras("similares_base", p),
     },
     anular_compra: {
         soloLectura: false,

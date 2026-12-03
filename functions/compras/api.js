@@ -43,7 +43,7 @@ const VIAS = ["app", "whatsapp", "agente", "migracion"];
 /** Nodos de la base que toca este módulo (crearAlmacen los verifica en cada lectura y escritura). */
 const RUTAS = [
     /^compras(\/|$)/, /^compras_idem(\/|$)/, /^compras_facturadas(\/|$)/,
-    /^base_datos\/proveedores(\/|$)/, /^base_datos\/proveedores_alias(\/|$)/, /^base_datos\/materiales(\/|$)/, /^base_datos\/historial_cambios\/[^/]+$/, /^base_propuestas\/[^/]+$/,
+    /^base_datos\/proveedores(\/|$)/, /^base_datos\/proveedores_alias(\/|$)/, /^base_datos\/materiales(\/|$)/, /^base_datos\/historial_cambios\/[^/]+$/, /^base_propuestas\/[^/]+$/, /^base_datos\/equivalencias_vw(\/|$)/,
     /^proyectos\/[^/]+\/[^/]+\/(nombre|estado|monto_cierre|gasto_total|gastos_adicionales_compras|historial_compras|licitaciones)(\/|$)/,
     /^proyectos\/[^/]+$/, /^clientes$/, /^ingresos$/, /^cobros$/, /^cancheos$/,
 ];
@@ -438,6 +438,8 @@ async function funcionamiento(almacen, b) {
  * Solo el dueño (Kay pide su sí antes). { proveedor?: {nombre, nit?}, fuente?, fecha?, precios: [{clave?, material?, nuevo?, unidad?, precio}] }
  *   clave = la de buscar_base (tiene que existir: así no se crean repetidos); para un material que no está, nuevo: true + material.
  * Cada cambio deja historial (antes → después) en base_datos/historial_cambios. Todo en una sola escritura.
+ * Por renglón también: nombre? (nombre limpio del material) y reemplaza? [claves] (repetidos o inventados que el dueño
+ * confirma: se unifican en este, con copia completa en el historial).
  */
 async function actualizarPrecios(almacen, b, quienCrudo) {
     const quien = limpiarQuien(quienCrudo);
@@ -447,7 +449,8 @@ async function actualizarPrecios(almacen, b, quienCrudo) {
     if (lista.length > 60) falla("Máximo 60 precios por vez.");
     const fuente = texto(b.fuente, 120) || "cotización del proveedor";
     const f = b.fecha ? (/^\d{4}-\d{2}-\d{2}$/.test(String(b.fecha)) ? String(b.fecha) : falla("Fecha inválida (AAAA-MM-DD).")) : new Date(almacen.ahora()).toISOString().slice(0, 10);
-    const [mats, provs, alias] = await Promise.all([almacen.leer("base_datos/materiales"), almacen.leer("base_datos/proveedores"), almacen.leer("base_datos/proveedores_alias")]);
+    const [mats, provs, alias, equivs] = await Promise.all([almacen.leer("base_datos/materiales"), almacen.leer("base_datos/proveedores"), almacen.leer("base_datos/proveedores_alias"),
+        almacen.leer("base_datos/equivalencias_vw")]);
     const prov = b.proveedor && typeof b.proveedor === "object" ? b.proveedor : null;
     const provNombre = prov ? texto(prov.nombre, 120) : "", provNit = prov ? texto(prov.nit, 20).replace(/\D/g, "") : "";
     const pv = provNombre || provNit ? buscarProveedor(provs || {}, alias || {}, provNombre, provNit) : null;
@@ -470,6 +473,18 @@ async function actualizarPrecios(almacen, b, quienCrudo) {
         } else falla(`Renglón ${n + 1}: falta la clave de buscar_base (o nuevo: true con el nombre del material).`);
         if (vistas.has(clave)) falla(`La clave ${clave} está repetida en la lista.`);
         vistas.add(clave);
+        // Limpieza (decisión del dueño, 03/12): el precio REAL queda en este material y los repetidos o inventados que el
+        // dueño confirma en `reemplaza` se unifican acá: se borran con su copia completa en el historial, este hereda lo que
+        // solo tenían ellos (receta, espesor, plancha…) y se reapuntan las equivalencias y los precios por proveedor.
+        const viejos = [];
+        (Array.isArray(x.reemplaza) ? x.reemplaza : []).forEach((k) => {
+            const r = resolverClave(mats || {}, k);
+            if (!r.existe) falla(`Renglón ${n + 1}: no existe en la base «${k}» (reemplaza usa claves de buscar_base).`, 404);
+            if (r.clave === clave) return;
+            if (vistas.has(r.clave)) falla(`La clave ${r.clave} aparece dos veces en el pedido.`);
+            vistas.add(r.clave); viejos.push(r.clave);
+        });
+        if (viejos.length > 20) falla("Máximo 20 repetidos por material.");
         const mb = `base_datos/materiales/${clave}`;
         const und = texto(x.unidad, 20);
         if (!previo) { m[`${mb}/n`] = texto(x.material, 120); m[`${mb}/u`] = und || "und"; m[`${mb}/origen`] = "kay"; }
@@ -479,11 +494,63 @@ async function actualizarPrecios(almacen, b, quienCrudo) {
         const antes = previo && previo.p != null ? Number(previo.p) : null;
         m[`base_datos/historial_cambios/${almacen.nuevaClave()}`] = { ruta: mb, que: `kay: precio (${fuente})`, cambios: { p: { antes, despues: precio } },
             fecha: ahora, por: quien.nombre || quien.rol, via: quien.via || null, proveedor: provNom || null };
-        cambios.push({ clave, material: previo ? previo.n || clave : texto(x.material, 120), antes, despues: precio, nuevo: !previo,
-            variacion_pct: antes > 0 ? Math.round((precio - antes) / antes * 1000) / 10 : null });
+        const nombreNuevo = x.nombre ? texto(x.nombre, 120) : null;
+        if (nombreNuevo && previo && nombreNuevo !== previo.n) m[`${mb}/n`] = nombreNuevo;
+        const tiene = Object.assign({}, previo || {});
+        const unificados = [];
+        viejos.forEach((k) => {
+            const v = mats[k] || {};
+            Object.keys(v).forEach((c) => {
+                if (["n", "u", "p", "falta_precio", "fecha_mod", "origen", "proveedor_ref"].includes(c)) return;
+                if (tiene[c] === undefined || tiene[c] === null) { tiene[c] = v[c]; m[`${mb}/${c}`] = v[c]; }
+            });
+            m[`base_datos/materiales/${k}`] = null;
+            m[`base_datos/historial_cambios/${almacen.nuevaClave()}`] = { ruta: `base_datos/materiales/${k}`, que: `kay: unificado en ${clave} (precio real ${precio} Bs, ${fuente})`,
+                borrado: JSON.parse(JSON.stringify(v)), reemplazado_por: clave, fecha: ahora, por: quien.nombre || quien.rol, via: quien.via || null };
+            Object.entries(equivs || {}).forEach(([ek, ev]) => { if (ev && ev.material === k) m[`base_datos/equivalencias_vw/${ek}/material`] = clave; });
+            Object.entries(provs || {}).forEach(([pk, pvv]) => {
+                const pm = pvv && pvv.materiales;
+                if (!pm || !pm[k]) return;
+                if (!pm[clave] && !(provNom && pk === pv.clave)) m[`base_datos/proveedores/${pk}/materiales/${clave}`] = pm[k];
+                m[`base_datos/proveedores/${pk}/materiales/${k}`] = null;
+            });
+            unificados.push({ clave: k, n: v.n || null, u: v.u || null, p: v.p != null ? v.p : null });
+        });
+        cambios.push({ clave, material: nombreNuevo || (previo ? previo.n || clave : texto(x.material, 120)), antes, despues: precio, nuevo: !previo,
+            variacion_pct: antes > 0 ? Math.round((precio - antes) / antes * 1000) / 10 : null, ...(unificados.length ? { unificados } : {}) });
     });
     await almacen.actualizarVarios(m);
-    return { ok: true, actualizados: cambios.length, proveedor: provNom, cambios };
+    return { ok: true, actualizados: cambios.length, unificados: cambios.reduce((t, c) => t + (c.unificados ? c.unificados.length : 0), 0), proveedor: provNom, cambios };
+}
+
+/**
+ * Materiales PARECIDOS a uno (para limpiar la base): mismo producto con otro nombre o clave, repetidos que inventaba la
+ * IA de antes. Compara palabras normalizadas (sin acentos, unidades pegadas: "5mt" = "5 m") y los números (medidas,
+ * voltajes, amperes): si los números no coinciden, no es el mismo producto. { material | clave, limite? }
+ */
+function palabras(t) {
+    return String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+        .replace(/(\d),(\d)/g, "$1.$2").replace(/(\d)\s*(mts?|metros?)\b/g, "$1m").replace(/(\d)\s*(amp|amps|a)\b/g, "$1a").replace(/(\d)\s*(v|volt|voltios)\b/g, "$1v")
+        .replace(/(\d)\s*(mm)\b/g, "$1mm").replace(/[^a-z0-9.]+/g, " ").split(" ").filter((w) => w && !["de", "del", "la", "el", "con", "para", "y", "en", "x"].includes(w));
+}
+async function similaresBase(almacen, b) {
+    const mats = (await almacen.leer("base_datos/materiales")) || {};
+    let ref = texto(b.material, 160), claveRef = null;
+    if (b.clave) { const r = resolverClave(mats, b.clave); if (!r.existe) falla("No existe esa clave.", 404); claveRef = r.clave; ref = mats[r.clave].n || r.clave; }
+    if (!ref) falla("Decí el material o su clave.");
+    const a = new Set(palabras(ref)), numA = [...a].filter((w) => /\d/.test(w)).sort().join(" ");
+    const lim = Math.min(Math.max(parseInt(b.limite, 10) || 15, 1), 40);
+    const res = Object.entries(mats).filter(([k, v]) => v && typeof v === "object" && k !== claveRef).map(([k, v]) => {
+        const w = new Set(palabras(`${v.n || ""} ${k.replace(/_/g, " ")}`));
+        const comunes = [...a].filter((x) => w.has(x)).length;
+        const sim = comunes / Math.max(1, Math.min(a.size, w.size));
+        const numB = [...w].filter((x) => /\d/.test(x)).sort().join(" ");
+        const numerosOk = !numA || !numB || numA === numB || [...a].filter((x) => /\d/.test(x)).every((x) => w.has(x));
+        return { clave: k, n: v.n || null, u: v.u || null, p: v.p != null ? Number(v.p) : null, fecha_mod: v.fecha_mod ? new Date(v.fecha_mod).toISOString().slice(0, 10) : null,
+            origen: v.origen || null, proveedor_ref: v.proveedor_ref || null, sim: Math.round(sim * 100) / 100, numerosOk };
+    }).filter((x) => x.sim >= 0.6 && x.numerosOk).sort((x, y) => y.sim - x.sim).slice(0, lim).map(({ numerosOk, ...x }) => x);
+    return { referencia: claveRef ? { clave: claveRef, n: mats[claveRef].n, p: mats[claveRef].p } : { material: ref }, parecidos: res,
+        nota: "Son candidatos: mostrale al dueño cuáles parecen el mismo producto y, con su OK, unificalos con actualizar_precios {clave, precio, reemplaza: [claves]}." };
 }
 
 async function atender(almacen, cuerpo, quien) {
@@ -496,6 +563,7 @@ async function atender(almacen, cuerpo, quien) {
             case "balance_mensual": return { status: 200, cuerpo: await balanceMensual(almacen, b) };
             case "funcionamiento": return { status: 200, cuerpo: await funcionamiento(almacen, b) };
             case "actualizar_precios": return { status: 200, cuerpo: await actualizarPrecios(almacen, b, quien) };
+            case "similares_base": return { status: 200, cuerpo: await similaresBase(almacen, b) };
             // balance_proyecto pasó a functions/proyectos/finanzas.js (fórmula única, Sesión 9 Lote 2)
             default: throw new ErrorPedido("Acción desconocida.");
         }
