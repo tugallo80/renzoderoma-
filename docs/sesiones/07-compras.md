@@ -129,3 +129,17 @@ sola escritura. Las compras con ítems ya actualizaban los precios solas (`regis
   idempotencia; se registran una por una y el resultado viene por compra (las que fallan no frenan a las demás).
 - `registrar` rechaza con 409 una factura que ya está cargada y vigente: mismo proveedor y número (sin ceros a la izquierda) o mismo
   CUF. Un reintento con la misma idempotencia sigue devolviendo la compra (`repetida: true`); una anulada se puede volver a cargar.
+
+## Limpieza de la base con precios reales (03/12)
+
+La IA de antes inventaba materiales para llenar huecos y los repetía. El dueño decide: **el precio de una compra o factura
+es el real**; lo parecido está repetido o desactualizado. Desde WhatsApp (Kay), en el momento en que paga y manda la factura:
+
+1. Kay registra la compra (`registrar_compra` / `registrar_compras`).
+2. Por cada material: `buscar_base` y `similares_base {material}` (candidatos: mismas palabras y mismos números).
+3. Le muestra al dueño: precio real, antes → después y qué repetidos se unifican.
+4. Con el OK: `actualizar_precios_base {precios: [{clave, precio, nombre?, reemplaza: [claves]}], proveedor, fuente}`.
+
+`reemplaza` borra los repetidos con su copia completa en `base_datos/historial_cambios` (`borrado`, `reemplazado_por`), el
+material real hereda lo que solo tenían ellos (receta de mano de obra, espesor, plancha…) y se reapuntan
+`equivalencias_vw` y los precios por proveedor. Solo el dueño. Prueba: `tools/compras` (cinta LED y transformador 5 A).
