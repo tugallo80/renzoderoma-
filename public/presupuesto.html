@@ -913,21 +913,39 @@
         if(sortableInstance) sortableInstance.destroy();
         sortableInstance = Sortable.create(list, { handle: '.chap-handle, .item-handle', filter: 'textarea, input, select', preventOnFilter: false, animation: 150, onEnd: evt => {
             const movedItem = data[evt.oldIndex];
+            if (evt.oldIndex === evt.newIndex) return;
             if (movedItem && movedItem.type === 'chapter') {
-                // Move chapter + all its items as a block
-                let end = evt.oldIndex + 1;
-                while (end < data.length && data[end].type !== 'chapter') end++;
-                const block = data.splice(evt.oldIndex, end - evt.oldIndex);
-                const adjustedNew = evt.newIndex > evt.oldIndex
-                    ? Math.max(0, evt.newIndex - block.length + 1)
-                    : evt.newIndex;
-                data.splice(adjustedNew, 0, ...block);
+                data = moverCapitulo(data, evt.oldIndex, evt.newIndex);
             } else {
                 const it = data.splice(evt.oldIndex, 1)[0];
                 data.splice(evt.newIndex, 0, it);
             }
             saveDB(true); render();
         }});
+    }
+
+    /**
+     * Mueve un capítulo CON todos sus ítems. Sortable mueve solo la fila del capítulo: newIndex es su lugar entre las demás
+     * filas. Antes el bloque se metía ahí mismo, aunque fuera en medio de los ítems de otro capítulo, y esos ítems
+     * quedaban colgados del capítulo movido (se "cruzaban"). Ahora el bloque cae siempre en un borde de capítulo: antes
+     * del siguiente capítulo desde donde se soltó (o al final). Nunca parte otro capítulo.
+     */
+    function moverCapitulo(filas, oldIndex, newIndex) {
+        let fin = oldIndex + 1;
+        while (fin < filas.length && filas[fin].type !== 'chapter') fin++;
+        const bloque = filas.slice(oldIndex, fin);
+        const enBloque = new Set(bloque);
+        const sinCap = filas.filter((_, i) => i !== oldIndex);           // como las ve Sortable después de sacar el capítulo
+        let ancla = null;
+        for (let j = Math.max(0, newIndex); j < sinCap.length; j++) {
+            if (sinCap[j].type === 'chapter' && !enBloque.has(sinCap[j])) { ancla = sinCap[j]; break; }
+        }
+        const resto = filas.filter((f) => !enBloque.has(f));
+        const pos = ancla ? resto.indexOf(ancla) : resto.length;
+        // soltado dentro de sus propios ítems o en el mismo lugar: no cambia nada
+        const antes = filas.filter((f, i) => i < oldIndex && !enBloque.has(f)).length;
+        if (pos === antes) return filas;
+        return resto.slice(0, pos).concat(bloque, resto.slice(pos));
     }
 
     function toggleChapter(i) { data[i].collapsed = !data[i].collapsed; saveDB(); render(); }
