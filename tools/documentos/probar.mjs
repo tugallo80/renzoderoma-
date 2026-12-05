@@ -135,6 +135,17 @@ const conPresupuesto = () => {
     return d;
 };
 
+await prueba('cotización: un capítulo apagado (todos sus ítems con el ojo apagado) no sale, ni su título', async () => {
+    const d = conPresupuesto();
+    d.proyectos.cliA.proyA.presupuesto.items.push({ type: 'chapter', name: 'Capitulo opcional apagado' }, { desc: 'Pantalla LED opcional', und: 'u', cant: 1, pu: 900, activo: false });
+    for (const modo of [undefined, 'impuestos_por_item']) {
+        const r = await D.generar(crearAlmacenMemoria(d, D.RUTAS, D.ARCHIVOS), { tipo: 'cotizacion', cid: 'cliA', pid: 'proyA', ...(modo ? { modo } : {}) });
+        const txt = (await textoPdf(r.base64)).toUpperCase();
+        assert.doesNotMatch(txt, /CAPITULO OPCIONAL APAGADO/, modo || 'normal'); assert.doesNotMatch(txt, /PANTALLA LED OPCIONAL/);
+        assert.match(txt, /TROFEOS/, 'los capítulos prendidos siguen');
+    }
+});
+
 await prueba('cotización: normal (vertical) e impuestos por ítem (horizontal), con anexo fotográfico y nombre de archivo', async () => {
     const al = crearAlmacenMemoria(conPresupuesto(), D.RUTAS, D.ARCHIVOS);
     const n = await D.generar(al, { tipo: 'cotizacion', cid: 'cliA', pid: 'proyA' });
