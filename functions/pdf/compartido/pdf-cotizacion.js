@@ -19,6 +19,14 @@
 
     function fMoney(num) { return parseFloat(num || 0).toLocaleString('es-BO', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
     function stripZeros(num) { return Math.round((parseFloat(String(num).replace(',', '.')) || 0) * 100) / 100; }
+    /** Saca los títulos de capítulo que no tienen ningún ítem prendido (capítulo apagado con su ojo, o vacío). */
+    var sinCapitulosApagados = function (items) {
+        return items.filter(function (it, i) {
+            if (!it || it.type !== 'chapter') return true;
+            for (var j = i + 1; j < items.length && (!items[j] || items[j].type !== 'chapter'); j++) if (items[j] && items[j].activo !== false) return true;
+            return false;
+        });
+    };
     var lista = function (x) { return (Array.isArray(x) ? x : Object.keys(x || {}).sort(function (a, b) { return Number(a) - Number(b); }).map(function (k) { return x[k]; })).filter(Boolean); };
 
     function _pdfCeldaDesc(doc) {
@@ -108,7 +116,7 @@
     }
 
     async function normal(o) {
-        const jsPDF = o.jsPDF, pres = o.pres || {}, cond = pres.cond || {}, items = lista(pres.items);
+        const jsPDF = o.jsPDF, pres = o.pres || {}, cond = pres.cond || {}, items = sinCapitulosApagados(lista(pres.items));
         const montoCierre = parseFloat(o.montoCierre) || 0, logoB64 = o.logo || null;
         const cargarImagen = o.cargarImagen || function () { return Promise.resolve(null); };
         const doc = new jsPDF();
@@ -233,7 +241,7 @@
     }
 
     async function impuestosPorItem(o) {
-        const jsPDF = o.jsPDF, pres = o.pres || {}, cond = pres.cond || {}, items = lista(pres.items);
+        const jsPDF = o.jsPDF, pres = o.pres || {}, cond = pres.cond || {}, items = sinCapitulosApagados(lista(pres.items));
         const logoB64 = o.logo || null;
         const cargarImagen = o.cargarImagen || function () { return Promise.resolve(null); };
         // A4 landscape = 297 x 210 mm  (margins: left 14, right 14 → usable 269mm)

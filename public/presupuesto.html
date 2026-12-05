@@ -11,7 +11,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
-    <script src="/js/pdf-cotizacion.js?v=1"></script>
+    <script src="/js/pdf-cotizacion.js?v=2"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <!-- pdf.js: renderiza páginas del PDF importado a imagen, para adjuntarle
          a cada ítem extraído la captura de su propia página (ver
@@ -852,7 +852,7 @@
         let tempTotals = {};
         data.forEach((it, idx) => {
             if(it.type === 'chapter') { currentChap = idx; tempTotals[currentChap] = 0; }
-            else if (currentChap >= 0) { tempTotals[currentChap] += (stripZeros(it.cant) * stripZeros(it.pu)); }
+            else if (currentChap >= 0 && it.activo !== false) { tempTotals[currentChap] += (stripZeros(it.cant) * stripZeros(it.pu)); }   // sin los apagados, como en render()
         });
         for(let cIdx in tempTotals) {
             let el = document.getElementById('chap-tot-'+cIdx);
@@ -865,9 +865,13 @@
         let subtotal = 0; let chapTotals = {}; let currentChapIdx = -1;
         let htmlBuffer = ""; 
 
+        const chapItems = {}, chapOn = {};   // cuántos ítems tiene cada capítulo y cuántos están prendidos
         data.forEach((item, i) => {
-            if (item.type === 'chapter') { currentChapIdx = i; chapTotals[currentChapIdx] = 0; } 
-            else if (currentChapIdx >= 0) { chapTotals[currentChapIdx] += (stripZeros(item.cant) * stripZeros(item.pu)); }
+            if (item.type === 'chapter') { currentChapIdx = i; chapTotals[currentChapIdx] = 0; chapItems[i] = 0; chapOn[i] = 0; }
+            else if (currentChapIdx >= 0) {
+                chapItems[currentChapIdx]++;
+                if (item.activo !== false) { chapOn[currentChapIdx]++; chapTotals[currentChapIdx] += (stripZeros(item.cant) * stripZeros(item.pu)); }   // el total del capítulo es lo que suma (sin los apagados)
+            }
         });
 
         const hasChapters = data.some(it => it.type === 'chapter');
@@ -875,7 +879,7 @@
         data.forEach((item, i) => {
             if(item.type === 'chapter') {
                 isCollapsed = item.collapsed || false;
-                htmlBuffer += `<div class="chapter" data-id="${i}"><i class="ph-bold ph-dots-six-vertical chap-handle"></i><i class="ph-bold ${isCollapsed ? 'ph-caret-right' : 'ph-caret-down'} chap-toggle" onclick="toggleChapter(${i})"></i><input id="chap-${i}" class="chap-inp" value="${item.name || ''}" onchange="upd(${i}, 'name', this.value)"><div class="chap-total" id="chap-tot-${i}">${fMoney(chapTotals[i])} Bs</div><i class="ph-bold ph-trash" style="color:var(--red); cursor:pointer;" onclick="del(${i})"></i></div>`;
+                htmlBuffer += `<div class="chapter" data-id="${i}"><i class="ph-bold ph-dots-six-vertical chap-handle"></i><i class="ph-bold ${isCollapsed ? 'ph-caret-right' : 'ph-caret-down'} chap-toggle" onclick="toggleChapter(${i})"></i><input id="chap-${i}" class="chap-inp" value="${item.name || ''}" onchange="upd(${i}, 'name', this.value)"><div class="chap-total" id="chap-tot-${i}" style="${chapItems[i] && !chapOn[i] ? 'text-decoration:line-through; color:var(--gray);' : ''}">${fMoney(chapTotals[i])} Bs</div>${chapItems[i] ? `<i class="ph-bold ${chapOn[i] ? 'ph-eye' : 'ph-eye-slash'}" style="color:${!chapOn[i] ? 'var(--gray)' : chapOn[i] < chapItems[i] ? 'var(--orange)' : 'var(--blue)'}; cursor:pointer; font-size:18px;" onclick="toggleCapitulo(${i})" title="${!chapOn[i] ? 'Prender todos los ítems del capítulo' : 'Apagar todos los ítems del capítulo'}${chapOn[i] && chapOn[i] < chapItems[i] ? ' (' + chapOn[i] + ' de ' + chapItems[i] + ' prendidos)' : ''}"></i>` : ''}<i class="ph-bold ph-trash" style="color:var(--red); cursor:pointer;" onclick="del(${i})"></i></div>`;
             } else {
                 const activo = item.activo !== false; // true por defecto
                 const c = stripZeros(item.cant); const p = stripZeros(item.pu);
@@ -949,6 +953,16 @@
     }
 
     function toggleChapter(i) { data[i].collapsed = !data[i].collapsed; saveDB(); render(); }
+    /** Ojo del capítulo: si hay alguno prendido, apaga todos sus ítems; si están todos apagados, los prende. Como el ojo
+     *  de cada ítem: los apagados no suman al total (ni al del capítulo). */
+    function toggleCapitulo(i) {
+        const its = [];
+        for (let j = i + 1; j < data.length && data[j].type !== 'chapter'; j++) its.push(j);
+        if (!its.length) return;
+        const prender = !its.some((j) => data[j].activo !== false);
+        its.forEach((j) => { data[j].activo = prender; });
+        saveDB(); render();
+    }
     function toggleActivo(i) { data[i].activo = data[i].activo === false ? true : false; saveDB(); render(); }
     let _chapPickSrcIdx = null; // null = agregar nuevo ítem, number = mover ítem existente
 
