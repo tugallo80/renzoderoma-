@@ -57,11 +57,15 @@ corregí y reintentá; si falta un dato, preguntalo.
 - **`armar_borrador`** `{cid, pid, conv, operaciones[]}` → aplica en orden; devuelve aplicadas, rechazadas (con motivo) y el
   borrador con totales calculados. Operaciones:
   - `capitulo {nombre}`
-  - `item {capitulo, desc, und?, cant?, cant_origen?, caracteristicas?, condicion?, grupo?, id?}`
+  - `item {capitulo, desc, und?, cant?, cant_origen?, caracteristicas?, condicion?, grupo?, signo?, id?}` — `signo: "negativo"`
+    = ítem de **crédito/descuento** que resta al total: el APU se arma en positivo, se aplican los recargos y el pu y el total
+    salen negativos (`condicion: "credito"` es lo mismo). Apagado, alternativa o por confirmar: no resta.
   - `item_desde_3d {capitulo, adjunto, item3d | piezas[], desc?, caracteristicas?, materiales?: {"p1":"CLAVE"}, ruta?: "A"|"B", rendimiento?}`
     — el algoritmo de Importar 3D arma el APU (materiales por unidad, planchas, barras; mano de obra por receta = ruta A, o
     trato con el oficio = ruta B).
-  - `fila {item, tipo: mat|mo|eq|sub, d, origen_q, q? | medida | geometria, clave? | p + origen_p, stock_q?, origen_stock?, cerrado?, oficio?, reemplaza?}`
+  - `fila {item, tipo: mat|mo|eq|sub, d, origen_q, q? | medida | geometria, clave? | p + origen_p, stock_q?, origen_stock?, cerrado?, oficio?, resta?, reemplaza?}`
+    — `resta: true`: la fila resta dentro del ítem (q y p positivos; ej. el despegado o el transporte que se descuentan de un
+    crédito), con los recargos de su tipo. Si las filas que restan dan vuelta el signo del ítem, queda con aviso SIGNO y no se aplica.
   - `confirmar_supuestos {item?, confirmacion: "dueño:<id>"}`
   - `quitar {item} | {item, tipo, fila} | {capitulo}`
   - `recargos {cs, ind, util, origen}` — **solo si el dueño da los porcentajes**.

@@ -397,10 +397,18 @@
                 var e = fijarCant(it, op, ctx); if (e) throw new Error(e);
                 if (op.nota != null) it.nota = txt(op.nota, 400);
                 // Alternativas excluyentes y renglones "por confirmar": se cotizan pero NO suman al total
-                if (op.condicion !== undefined) {
+                if (op.condicion !== undefined && op.condicion !== 'credito') {
                     if (op.condicion === null || op.condicion === '' || op.condicion === 'normal') { delete it.condicion; delete it.grupo; }
                     else if (CONDICIONES.indexOf(op.condicion) >= 0) { it.condicion = op.condicion; if (op.grupo) it.grupo = txt(op.grupo, 80); }
                     else throw new Error('condicion: alternativa, por_confirmar o normal');
+                }
+                // Ítem de crédito/descuento: el APU se arma en positivo y el total sale negativo (resta al total).
+                // condicion "credito" es sinónimo de signo "negativo" (no lo saca del total como una alternativa).
+                var signo = op.signo !== undefined ? op.signo : (op.condicion === 'credito' ? 'negativo' : undefined);
+                if (signo !== undefined) {
+                    if (signo === 'negativo' || signo === -1 || signo === '-') it.signo = 'negativo';
+                    else if (signo === null || signo === '' || signo === 'normal' || signo === 'positivo' || signo === 1) delete it.signo;
+                    else throw new Error('signo: negativo o normal');
                 }
                 if (!ex) cap.items.push(it);
                 else if (cap !== ex.capitulo) { ex.capitulo.items = ex.capitulo.items.filter(function (x) { return x !== it; }); cap.items.push(it); }
@@ -413,6 +421,8 @@
                 if (!en) throw new Error('no existe el ítem ' + op.item);
                 var res = armarFila(op, t, ctx);
                 if (res.error) throw new Error(res.error);
+                // fila que resta dentro del ítem (ej. "despegado" o "transporte" que se descuentan de un crédito)
+                if (op.resta === true || op.resta === 'true') res.fila.resta = true;
                 if (res.fila.cerrado) en.item.apu.mo = en.item.apu.mo.filter(function (x) { return !(x.trato && !x.cerrado); });
                 var filas = en.item.apu[t];
                 if (op.reemplaza != null) {
@@ -499,6 +509,13 @@
         return null;
     }
 
+    /** El total de un ítem no puede cambiar de signo sin querer (filas "resta" más grandes que el resto). */
+    function errorSigno(it) {
+        if (it.signo === 'negativo' && it.total > 0) return 'SIGNO: es un crédito pero las filas que restan superan al resto y el total sale positivo (' + it.total + ')';
+        if (it.signo !== 'negativo' && it.total < 0) return 'SIGNO: las filas que restan superan al resto y el total sale negativo (' + it.total + '); si es un descuento, poné signo "negativo" en el ítem';
+        return null;
+    }
+
     // ------------------------------------------------------------------ totales (los calcula la herramienta)
     function calcularTotales(b, ctx) {
         var rc = b.recargos || (ctx && ctx.recargosPresupuesto ? Object.assign({ origen: 'base:presupuesto/recargos' }, ctx.recargosPresupuesto) : { cs: 55, ind: 10, util: 50, origen: 'apu-utils (por defecto)' });
@@ -507,12 +524,12 @@
         b.capitulos.forEach(function (c) {
             var tc = 0;
             c.items.forEach(function (it) {
-                var apu = { mat: it.apu.mat, mo: it.apu.mo, eq: it.apu.eq, sub: it.apu.sub, cs: rc.cs, ind: rc.ind, util: rc.util };
+                var apu = { mat: it.apu.mat, mo: it.apu.mo, eq: it.apu.eq, sub: it.apu.sub, cs: rc.cs, ind: rc.ind, util: rc.util, signo: it.signo === 'negativo' ? -1 : 1 };
                 it.pu = L.calcPu(apu);
                 it.total = r2(it.pu * (num(it.cant) || 0));
                 it.marcadas = TIPOS_FILA.reduce(function (s, t) { return s + it.apu[t].filter(function (f) { return f.revisar; }).length; }, 0);
                 it.supuestos_pendientes = supuestosPendientes(it);
-                var sos = itemSospechoso(it);
+                var sos = errorSigno(it) || itemSospechoso(it);
                 if (sos) it.aviso = sos; else delete it.aviso;
                 marcadas += it.marcadas; pendientes += it.supuestos_pendientes;
                 if (it.condicion) aparte.push({ id: it.id, desc: it.desc, condicion: it.condicion, grupo: it.grupo || null, total: it.total });
@@ -542,6 +559,7 @@
             capitulos: b.capitulos.map(function (c) {
                 return { id: c.id, nombre: c.nombre, total: c.total, items: c.items.map(function (it) {
                     var o = { id: it.id, desc: it.desc, cant: it.cant + ' ' + it.und, pu: it.pu, total: it.total };
+                    if (it.signo === 'negativo') o.signo = 'negativo (crédito: resta al total)';
                     if (it.supuestos_pendientes) o.supuestos_sin_confirmar = it.supuestos_pendientes;
                     if (it.aviso) o.aviso = it.aviso;
                     if (it.condicion) o.condicion = NOMBRE_CONDICION[it.condicion] + ' (no suma al total)' + (it.grupo ? ' · ' + it.grupo : '');
@@ -550,7 +568,7 @@
                     if (verFilas(it.id)) TIPOS_FILA.forEach(function (t) {
                         if (it.apu[t].length) o[t] = it.apu[t].map(function (f, i) {
                             // [n, d, "q u", p, marca]
-                            var marca = [f.revisar, f.supuesto ? (f.confirmado ? 'supuesto ok' : 'supuesto sin confirmar') : '', f.stock_q ? 'stock ' + f.stock_q : '', f.cerrado ? 'trato cerrado' : ''].filter(Boolean).join(' · ');
+                            var marca = [f.revisar, f.supuesto ? (f.confirmado ? 'supuesto ok' : 'supuesto sin confirmar') : '', f.stock_q ? 'stock ' + f.stock_q : '', f.cerrado ? 'trato cerrado' : '', f.resta ? 'resta' : ''].filter(Boolean).join(' · ');
                             var x = [i + 1, f.d, f.q + ' ' + f.u, f.p];
                             if (marca) x.push(marca);
                             return x;
@@ -579,7 +597,7 @@
             listos.forEach(function (it) {
                 var limpia = function (f) {
                     var x = { d: f.d, u: f.u, q: f.q, p: f.p, origen: 'agente', origen_q: f.origen_q || null, origen_p: f.origen_p || null };
-                    ['clave', 'nota', 'revisar', 'trato', 'referencia', 'cerrado', 'supuesto', 'confirmacion', 'stock_q', 'q_total', 'origen_stock', 'geometria', 'measures', 'measures_modo'].forEach(function (k) { if (f[k] != null) x[k] = f[k]; });
+                    ['clave', 'nota', 'revisar', 'trato', 'referencia', 'cerrado', 'supuesto', 'confirmacion', 'stock_q', 'q_total', 'origen_stock', 'geometria', 'measures', 'measures_modo', 'resta'].forEach(function (k) { if (f[k] != null) x[k] = f[k]; });
                     return x;
                 };
                 var item = {
@@ -587,7 +605,10 @@
                     apu: { mat: it.apu.mat.map(limpia), mo: it.apu.mo.map(limpia), eq: it.apu.eq.map(limpia), sub: it.apu.sub.map(limpia), cs: rc.cs, ind: rc.ind, util: rc.util },
                     agente: { conv: opciones.conv || 'principal', condicion: it.condicion || null, grupo: it.grupo || null, version: b.version, cant_origen: it.cant_origen || null, desde3d: it.desde3d || null, filas_a_revisar: it.marcadas || 0, aplicado: opciones.fecha || null }
                 };
+                if (it.signo === 'negativo') { item.apu.signo = -1; item.signo = 'negativo'; }
                 item.pu = L.calcPu(item.apu);
+                var es = errorSigno({ signo: it.signo, total: item.pu });
+                if (es) throw new Error('Ítem "' + it.desc + '": ' + es);
                 // fuera del total: se usa el "ojo" del presupuesto (activo: false, no suma ni sale en el PDF)
                 if (it.condicion) item.activo = false;
                 if (it.measures) { item.measures = it.measures; item.measures_modo = it.measures_modo || 'volumen'; }
@@ -613,6 +634,7 @@
                 if (it.type === 'chapter') { salida[porId[it.id]] = Object.assign({}, viejo, { name: it.name }); return; }
                 // se conserva lo que el presupuesto le agregó al ítem (fotos, notas de licitación, etc.)
                 salida[porId[it.id]] = Object.assign({}, viejo, it);
+                if (it.type === 'item' && !it.signo) delete salida[porId[it.id]].signo;   // dejó de ser crédito
                 actualizados++;
             } else {
                 salida.push(it);

@@ -89,18 +89,22 @@
         return result;
     }
 
+    // Fila con resta: true → resta; APU con signo: -1 → ítem de crédito (pu negativo). Igual que Lector3D.calcPu.
+    function valorFila(x) { return (parseFloat(x.q) || 0) * (parseFloat(x.p) || 0) * (x && x.resta ? -1 : 1); }
+    function signoApu(apuObj) { return apuObj && apuObj.signo === -1 ? -1 : 1; }
+
     function calcPuFromApu(apuObj) {
         var moBase = 0;
-        (apuObj.mo || []).forEach(function(x) { moBase += (parseFloat(x.q) || 0) * (parseFloat(x.p) || 0); });
+        (apuObj.mo || []).forEach(function(x) { moBase += valorFila(x); });
         var cs = apuObj.cs != null ? parseFloat(apuObj.cs) : 55;
         var csAmt = moBase * cs / 100;
         var dir = moBase + csAmt;
         ['mat','eq','sub'].forEach(function(t) {
-            (apuObj[t] || []).forEach(function(x) { dir += (parseFloat(x.q) || 0) * (parseFloat(x.p) || 0); });
+            (apuObj[t] || []).forEach(function(x) { dir += valorFila(x); });
         });
-        return dir * (1 + (apuObj.ind || 10) / 100) * (1 + (apuObj.util || 50) / 100);
+        return signoApu(apuObj) * dir * (1 + (apuObj.ind || 10) / 100) * (1 + (apuObj.util || 50) / 100);
     }
 
-    global.ApuUtils = { toApuArr: toApuArr, normApuRow: normApuRow, normPct: normPct, normalizeApu: normalizeApu, calcPuFromApu: calcPuFromApu };
+    global.ApuUtils = { toApuArr: toApuArr, normApuRow: normApuRow, normPct: normPct, normalizeApu: normalizeApu, calcPuFromApu: calcPuFromApu, valorFila: valorFila, signoApu: signoApu };
 
 })(window);

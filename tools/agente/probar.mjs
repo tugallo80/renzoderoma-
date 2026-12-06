@@ -1177,6 +1177,73 @@ prueba('alternativas excluyentes y "por confirmar" no suman al total; al aplicar
     assert.match(SISTEMA, /NUNCA sumes alternativas excluyentes al total/);
 });
 
+prueba('ítem de crédito con filas que restan: −6.913,27 (crédito −13.340,25 + despegado 4.446,98 + transporte 1.980)', async () => {
+    const c = ctxValid();
+    const ops = [
+        { op: 'recargos', cs: 55, ind: 10, util: 50, origen: 'dueño:M1' },
+        { op: 'item', capitulo: 'Créditos', desc: 'Crédito por tubines recuperados', und: 'glb', cant: 1, signo: 'negativo', caracteristicas: [{ texto: 'Descuento por material recuperado' }] },
+        { op: 'fila', item: 'Crédito por tubines recuperados', tipo: 'mat', d: 'Tubín 30x30', u: 'barra', q: 55, origen_q: 'dueño:M1', p: 120, origen_p: 'dueño:M1' },
+        { op: 'fila', item: 'Crédito por tubines recuperados', tipo: 'mat', d: 'Tubín 20x20', u: 'barra', q: 27, origen_q: 'dueño:M1', p: 55, origen_p: 'dueño:M1' },
+        { op: 'fila', item: 'Crédito por tubines recuperados', tipo: 'mo', d: 'Despegado', u: 'm2', q: 248.4, origen_q: 'dueño:M1', p: 7, origen_p: 'dueño:M1', resta: true },
+        { op: 'fila', item: 'Crédito por tubines recuperados', tipo: 'sub', d: 'Transporte', u: 'glb', q: 1, origen_q: 'dueño:M1', p: 1200, origen_p: 'dueño:M1', resta: true },
+        { op: 'item', capitulo: 'Obra', desc: 'Stand completo', caracteristicas: [{ texto: 'Stand de feria' }] },
+        { op: 'fila', item: 'Stand completo', tipo: 'sub', d: 'Stand', u: 'glb', q: 1, origen_q: 'dueño:M1', p: 10000, origen_p: 'dueño:M1' },
+    ];
+    let r = B.aplicarOperaciones(null, ops, c, nuevoId);
+    assert.ok(r.resultados.every((x) => x.ok), JSON.stringify(r.resultados));
+    const cred = r.borrador.capitulos[0].items[0];
+    assert.equal(cred.pu, -6913.27); assert.equal(cred.total, -6913.27);
+    assert.equal(cred.aviso, undefined);
+    // las partes: crédito −13.340,25, despegado +4.446,98, transporte +1.980
+    const parte = (apu) => L.calcPu(Object.assign({ mat: [], mo: [], eq: [], sub: [], cs: 55, ind: 10, util: 50 }, apu));
+    assert.equal(parte({ mat: [{ q: 55, p: 120 }, { q: 27, p: 55 }] }), 13340.25);
+    assert.equal(parte({ mo: [{ q: 248.4, p: 7 }] }), 4446.98);
+    assert.equal(parte({ sub: [{ q: 1, p: 1200 }] }), 1980);
+    const stand = parte({ sub: [{ q: 1, p: 10000 }] });
+    assert.equal(r.borrador.capitulos[0].total, -6913.27);
+    assert.equal(r.borrador.total, Math.round((stand - 6913.27) * 100) / 100, 'el crédito resta al total');
+    const res = B.resumen(r.borrador);
+    assert.match(res.capitulos[0].items[0].signo, /negativo/);
+    assert.equal(res.capitulos[0].items[0].mo[0][4], 'resta');
+    // al presupuesto: pu negativo, apu.signo −1, filas con resta; la fórmula de la app da lo mismo
+    const items = B.aItemsPresupuesto(r.borrador).filter((x) => x.type === 'item');
+    assert.equal(items[0].pu, -6913.27); assert.equal(items[0].apu.signo, -1); assert.equal(items[0].signo, 'negativo');
+    assert.equal(items[0].apu.mo[0].resta, true); assert.equal(items[0].apu.sub[0].resta, true); assert.equal(items[0].apu.mat[0].resta, undefined);
+    const vm = await import('node:vm');
+    const caja = { window: {} }; vm.createContext(caja);
+    vm.runInContext(readFileSync(new URL('../../public/js/apu-utils.js', import.meta.url), 'utf8'), caja);
+    const apuApp = caja.window.ApuUtils.normalizeApu(items[0].apu, items[0]);
+    apuApp.signo = items[0].apu.signo;
+    assert.equal(Math.round(caja.window.ApuUtils.calcPuFromApu(apuApp) * 100) / 100, -6913.27, 'ApuUtils (pantalla) da lo mismo');
+    // el ojo: apagado no resta; alternativa / por confirmar tampoco
+    const d = B.aplicarAlPresupuesto([], B.aItemsPresupuesto(r.borrador)).data;
+    const suma = (xs) => Math.round(xs.filter((x) => x.type === 'item' && x.activo !== false).reduce((s, x) => s + x.pu * x.cant, 0) * 100) / 100;
+    assert.equal(suma(d), r.borrador.total);
+    d.find((x) => x.signo === 'negativo').activo = false;
+    assert.equal(suma(d), stand);
+    let r2 = B.aplicarOperaciones(r.borrador, [{ op: 'item', id: cred.id, condicion: 'por_confirmar' }], c, nuevoId);
+    assert.equal(r2.borrador.total, stand, 'por confirmar: el crédito no resta');
+    assert.equal(r2.borrador.aparte[0].total, -6913.27);
+    assert.equal(B.aItemsPresupuesto(r2.borrador).find((x) => x.signo === 'negativo').activo, false);
+    // condicion "credito" = signo negativo; "normal" lo vuelve a sumar
+    r2 = B.aplicarOperaciones(null, [ops[0], Object.assign({}, ops[1], { signo: undefined, condicion: 'credito' }), ops[2]], c, nuevoId);
+    assert.equal(r2.borrador.capitulos[0].items[0].total, -10890); assert.equal(r2.borrador.capitulos[0].items[0].condicion, undefined);
+    const idc = r2.borrador.capitulos[0].items[0].id;
+    r2 = B.aplicarOperaciones(r2.borrador, [{ op: 'item', id: idc, signo: 'normal' }], c, nuevoId);
+    assert.equal(r2.borrador.total, 10890);
+    // al dejar de ser crédito, el presupuesto no se queda con el signo viejo
+    const actualizado = B.aplicarAlPresupuesto(d, B.aItemsPresupuesto(Object.assign({}, r.borrador, { capitulos: [{ id: 'k', nombre: 'X', items: [Object.assign({}, cred, { signo: undefined, apu: { mat: cred.apu.mat, mo: [], eq: [], sub: [] } })] }] }))).data;
+    assert.equal(actualizado.find((x) => x.id === cred.id).signo, undefined);
+    // validación del signo: filas que restan más que el resto dan vuelta el ítem → aviso y no se aplica
+    r2 = B.aplicarOperaciones(null, [ops[0], ops[6], ops[7],
+        { op: 'fila', item: 'Stand completo', tipo: 'sub', d: 'Descuento grande', u: 'glb', q: 1, origen_q: 'dueño:M1', p: 20000, origen_p: 'dueño:M1', resta: true }], c, nuevoId);
+    assert.match(r2.borrador.capitulos[0].items[0].aviso, /^SIGNO/);
+    assert.throws(() => B.aItemsPresupuesto(r2.borrador), /SIGNO/);
+    r2 = B.aplicarOperaciones(null, [ops[0], ops[1], ops[4]], c, nuevoId);   // un crédito solo con filas que restan
+    assert.match(r2.borrador.capitulos[0].items[0].aviso, /^SIGNO: es un crédito/);
+    assert.equal(B.aplicarOperaciones(null, [ops[0], Object.assign({}, ops[1], { signo: 'raro' })], c, nuevoId).resultados[1].ok, false);
+});
+
 // ------------------------------------------------------------------ correr
 for (const [nombre, fn] of pruebas) {
     try { await fn(); ok++; console.log('ok  ', nombre); }

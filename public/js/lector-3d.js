@@ -965,12 +965,17 @@
         return filas;
     }
 
+    // Signos (ítems de crédito, 06/12): una fila con resta: true resta (ej. "despegado" o "transporte" que se descuentan
+    // de un crédito) y un APU con signo: -1 es un ítem de crédito (el APU se arma en positivo y el pu sale negativo).
+    // Los recargos se aplican igual que en un ítem normal, antes del signo. Misma regla en ApuUtils.calcPuFromApu y en
+    // el modal APU de presupuesto.html.
     function calcPu(apu) {
         var mo = 0, dir = 0;
-        (apu.mo || []).forEach(function (x) { mo += (parseFloat(x.q) || 0) * (parseFloat(x.p) || 0); });
+        var v = function (x) { return (parseFloat(x.q) || 0) * (parseFloat(x.p) || 0) * (x.resta ? -1 : 1); };
+        (apu.mo || []).forEach(function (x) { mo += v(x); });
         dir = mo + mo * (parseFloat(apu.cs) || 0) / 100;
-        ['mat', 'eq', 'sub'].forEach(function (t) { (apu[t] || []).forEach(function (x) { dir += (parseFloat(x.q) || 0) * (parseFloat(x.p) || 0); }); });
-        return Math.round(dir * (1 + (parseFloat(apu.ind) || 0) / 100) * (1 + (parseFloat(apu.util) || 0) / 100) * 100) / 100;
+        ['mat', 'eq', 'sub'].forEach(function (t) { (apu[t] || []).forEach(function (x) { dir += v(x); }); });
+        return Math.round((apu.signo === -1 ? -1 : 1) * dir * (1 + (parseFloat(apu.ind) || 0) / 100) * (1 + (parseFloat(apu.util) || 0) / 100) * 100) / 100;
     }
 
     /**

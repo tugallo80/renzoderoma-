@@ -220,7 +220,8 @@ Operaciones (campo "op"):
 - capitulo {nombre, id?}: crea o renombra.
 - item_desde_3d {capitulo, adjunto, item3d | piezas[], desc?, caracteristicas?, materiales?: {"p1":"CLAVE_BASE"}, ruta?: "A"|"B", rendimiento?: clave, cant?, cant_origen?}: el algoritmo de Importar 3D arma el APU desde la medición: materiales por unidad (m², ml, planchas, barras…), mano de obra por receta del material (ruta A) o una fila de trato con el oficio (ruta B, referencia para negociar). Si lo repetís sobre el mismo ítem (id), rehace las filas automáticas y conserva las tuyas.
 - condicion (en item e item_desde_3d): "alternativa" (opciones excluyentes que el cliente pide cotizar por separado, ej. ventanas opción 1 y opción 2; grupo: "Ventanas") o "por_confirmar" (renglones que el cliente marca por confirmar). Se cotizan pero NO suman al total; "normal" lo devuelve al total.
-- item {capitulo, desc, und?, cant?, cant_origen?, caracteristicas?, condicion?, grupo?, nota?, id?}: ítem sin 3D (o para editar desc/cant/características de uno existente con id).
+- item {capitulo, desc, und?, cant?, cant_origen?, caracteristicas?, condicion?, grupo?, signo?, nota?, id?}: ítem sin 3D (o para editar desc/cant/características de uno existente con id).
+- signo (en item e item_desde_3d): "negativo" = ítem de CRÉDITO o DESCUENTO que RESTA al total (ej. "Crédito por material recuperado"). El APU se arma en POSITIVO como siempre (cant > 0, precios > 0) y la herramienta aplica los recargos y después da vuelta el signo: pu y total salen negativos. "normal" lo vuelve a sumar. condicion "credito" es lo mismo que signo "negativo". Con el ojo apagado, alternativa o por confirmar, un crédito no resta.
 - desc: nombre corto y claro, lo que se entrega ("Trofeo Paceña"), máximo 80 caracteres; el detalle va en caracteristicas.
 - caracteristicas (en item e item_desde_3d): 3 a 6 líneas cortas PARA EL CLIENTE (van al PDF): medidas generales (alto × ancho × fondo), materiales y acabados, composición si ayuda, qué incluye y qué no (traslado, instalación, diseño). [{texto, origen}]: toda línea con números lleva origen (pieza3d:, cota_plano:, dueño: o supuesto:). Sin precios ni datos internos (trato, stock, recargos): se rechazan. Una línea con supuesto sin confirmar no sale al presupuesto hasta que se confirme.
 - fila {item, tipo: mat|mo|eq|sub, d, u?, origen_q, medida?, q?, geometria?, factor?, origen_factor?, clave?, p?, origen_p?, stock_q?, origen_stock?, cerrado?, oficio?, nota?, reemplaza?: n}:
@@ -230,6 +231,7 @@ Operaciones (campo "op"):
   · Con clave (de buscar_base) el precio sale SIEMPRE de la base; sin clave, p solo con origen_p dueño: o cota_plano:. Sin precio, la fila queda marcada.
   · Stock propio ("en el taller tengo 5 tubos"): stock_q + origen_stock dueño:<mensaje>; esa parte va a costo 0 y se compra el resto.
   · Trato cerrado por el dueño (tipo mo, cerrado: true, p = monto, origen_p dueño:<mensaje>, oficio o trabajadores): reemplaza la referencia calculada de la ruta B.
+  · resta: true → la fila RESTA dentro del ítem (q y p positivos; ej. en un crédito, el "despegado" o el "transporte" que se descuentan). Lleva los recargos de su tipo. Si las filas que restan dan vuelta el signo del ítem (un normal en negativo o un crédito en positivo), el ítem queda con aviso SIGNO y no se puede aplicar al presupuesto.
 - confirmar_supuestos {item?, confirmacion: dueño:<mensaje>}: cuando el dueño acepta tu propuesta (sin item: todos).
 - quitar {item} | {item, tipo, fila: n} | {capitulo}.
 - recargos {cs, ind, util, origen}: cargas sociales, indirectos y utilidad en %; origen "base:presupuesto/recargos" (los del presupuesto) o "dueño:<mensaje>". Si no se cargan, se usan los del presupuesto.
@@ -237,7 +239,9 @@ Operaciones (campo "op"):
             input_schema: {
                 type: "object",
                 properties: {
-                    operaciones: { type: "array", items: { type: "object", properties: { op: { type: "string", enum: ["capitulo", "item", "item_desde_3d", "fila", "quitar", "recargos", "confirmar_supuestos"] } }, required: ["op"] } },
+                    operaciones: { type: "array", items: { type: "object", properties: { op: { type: "string", enum: ["capitulo", "item", "item_desde_3d", "fila", "quitar", "recargos", "confirmar_supuestos"] },
+                        signo: { type: "string", enum: ["negativo", "normal"], description: "item/item_desde_3d: negativo = crédito/descuento que resta al total." },
+                        resta: { type: "boolean", description: "fila: true = la fila resta dentro del ítem." } }, required: ["op"] } },
                 },
                 required: ["operaciones"],
             },
