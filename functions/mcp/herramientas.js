@@ -136,7 +136,7 @@ function totalItems(items) {
 
 function filaApu(f, i) {
     const x = [i + 1, f.d, `${f.q} ${f.u || ""}`.trim(), f.p];
-    const o = [f.origen_q && `q ${f.origen_q}`, f.origen_p && `p ${f.origen_p}`].filter(Boolean).join(" · ");
+    const o = [f.resta && "resta", f.origen_q && `q ${f.origen_q}`, f.origen_p && `p ${f.origen_p}`].filter(Boolean).join(" · ");
     if (o) x.push(o);
     return x;
 }
@@ -276,6 +276,7 @@ const HERRAMIENTAS = [
                 if (x.type === "chapter") { salida.filas.push({ n: i, capitulo: x.name }); return; }
                 const f = { n: i, id: x.id || undefined, desc: x.desc, cant: `${x.cant} ${x.und || ""}`.trim(), pu: r2(x.pu), total: r2((parseFloat(x.pu) || 0) * (parseFloat(x.cant) || 0)) };
                 if (x.activo === false) f.apagado = true;
+                if (f.total < 0) f.credito = true;   // ítem de crédito/descuento: resta al total
                 if (x.origen === "agente") f.agente = (x.agente && x.agente.condicion) || true;
                 salida.filas.push(f);
             });
@@ -284,7 +285,7 @@ const HERRAMIENTAS = [
                 const it = items[k];
                 if (!it || it.type === "chapter") falla(`no hay un ítem ${e.item}`);
                 const apu = it.apu || {};
-                salida.detalle = { n: k, desc: it.desc, caracteristicas: it.feat || undefined, recargos: { cs: apu.cs, ind: apu.ind, util: apu.util },
+                salida.detalle = { n: k, desc: it.desc, caracteristicas: it.feat || undefined, recargos: { cs: apu.cs, ind: apu.ind, util: apu.util }, signo: apu.signo === -1 ? "negativo (crédito)" : undefined,
                     mat: lista(apu.mat).map(filaApu), mo: lista(apu.mo).map(filaApu), eq: lista(apu.eq).map(filaApu), sub: lista(apu.sub).map(filaApu) };
             }
             return salida;
@@ -529,7 +530,7 @@ const HERRAMIENTAS = [
         def: {
             name: "aplicar_al_presupuesto",
             title: "Aplicar al presupuesto",
-            description: "Pasa el borrador de esta cotización al presupuesto del proyecto, con la MISMA lógica del botón \"Aplicar al presupuesto\" de la app: lo nuevo va al final, lo ya aplicado (mismo id) se actualiza en su lugar sin reordenar, alternativas y \"por confirmar\" quedan apagadas (no suman), y los ítems con supuestos sin confirmar no se pasan. Antes guarda una copia del presupuesto en /respaldos_agente. Solo con la confirmación explícita del dueño (dueño:<id> de su mensaje \"aplicalo\").",
+            description: "Pasa el borrador de esta cotización al presupuesto del proyecto, con la MISMA lógica del botón \"Aplicar al presupuesto\" de la app: lo nuevo va al final, lo ya aplicado (mismo id) se actualiza en su lugar sin reordenar, alternativas y \"por confirmar\" quedan apagadas (no suman), los créditos (signo negativo) restan, y los ítems con supuestos sin confirmar no se pasan. Antes guarda una copia del presupuesto en /respaldos_agente. Solo con la confirmación explícita del dueño (dueño:<id> de su mensaje \"aplicalo\").",
             inputSchema: conProyecto({ type: "object", properties: {
                 confirmacion: { type: "string", description: "dueño:<id del mensaje donde el dueño pide aplicar>." },
                 con_capitulos: { type: "boolean", description: "Por defecto true." },

@@ -399,7 +399,9 @@
     };
     window._agAplicar = function () {
         if (!borrador || typeof data === 'undefined' || !window.AgenteBorrador) return alert('No se pudo leer el presupuesto.');
-        var items = AgenteBorrador.aItemsPresupuesto(borrador, { conv: conv, capitulos: $('ag-con-cap') ? $('ag-con-cap').checked : true, fecha: Date.now() });
+        var items;
+        try { items = AgenteBorrador.aItemsPresupuesto(borrador, { conv: conv, capitulos: $('ag-con-cap') ? $('ag-con-cap').checked : true, fecha: Date.now() }); }
+        catch (e) { return alert('No se aplicó: ' + e.message); }
         var n = items.filter(function (x) { return x.type === 'item'; }).length;
         if (!n) return alert(borrador.supuestos_pendientes ? 'Todos los ítems tienen supuestos sin confirmar: confirmalos primero.' : 'El borrador no tiene ítems.');
         if (!confirm('¿Agregar ' + n + ' ítem' + (n > 1 ? 's' : '') + ' del borrador al presupuesto (Bs ' + bs(borrador.total) + ')?' +

@@ -19,6 +19,11 @@
 
     function fMoney(num) { return parseFloat(num || 0).toLocaleString('es-BO', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
     function stripZeros(num) { return Math.round((parseFloat(String(num).replace(',', '.')) || 0) * 100) / 100; }
+    // Ítems de crédito/descuento (total negativo, 06/12): salen como línea de DESCUENTO, en verde y con "-"; suman con su signo.
+    var VERDE = [0, 120, 40];
+    function fMoneyS(num) { return String(fMoney(num)); }   // con "-" común: la fuente del PDF no tiene el signo "−"
+    function celdaMonto(v, estilos) { return v < 0 ? { content: fMoneyS(v), styles: Object.assign({ textColor: VERDE }, estilos || {}) } : (estilos ? { content: fMoney(v), styles: estilos } : fMoney(v)); }
+    function tituloItem(item, pu) { return (pu < 0 ? 'DESCUENTO: ' : '') + (item.desc || '-'); }
     /** Saca los títulos de capítulo que no tienen ningún ítem prendido (capítulo apagado con su ojo, o vacío). */
     var sinCapitulosApagados = function (items) {
         return items.filter(function (it, i) {
@@ -56,8 +61,9 @@
                 const pl = typeof d.cell.padding === 'function' ? d.cell.padding('left') : 3;
                 const pt = typeof d.cell.padding === 'function' ? d.cell.padding('top') : 3;
                 let y = d.cell.y + pt; const x = d.cell.x + pl;
-                doc.setFontSize(fs); doc.setTextColor(0, 0, 0);
+                doc.setFontSize(fs); if (raw._credito) doc.setTextColor(VERDE[0], VERDE[1], VERDE[2]); else doc.setTextColor(0, 0, 0);
                 doc.setFont(undefined, 'bold');   raw._tit.forEach(l => { doc.text(l, x, y, { baseline: 'top' }); y += lh; });
+                doc.setTextColor(0, 0, 0);
                 doc.setFont(undefined, 'normal'); raw._cuerpo.forEach(l => { doc.text(l, x, y, { baseline: 'top' }); y += lh; });
             }
         };
@@ -139,14 +145,14 @@
                 else {
                     // Saltar ítems inactivos (ojito apagado)
                     if(item.activo === false) return;
-                    let desc = item.desc || '-';
+                    let desc = tituloItem(item, stripZeros(item.pu));
                     if(item.feat) { const lineas = item.feat.split('\n'); lineas.forEach(linea => { const t = linea.trim().replace(/^[-–•*]+\s*/, ''); if(t) desc += `\n• ${t}`; }); }
                     if(item.img) anexos.push({ desc: (item.desc || 'Item') + " (Ref)", img: item.img });
                     if(item.cortes && Array.isArray(item.cortes)) item.cortes.forEach((c, idx) => anexos.push({ desc: (item.desc || 'Item') + ` (Corte Ppal ${idx+1})`, img: c }));
                     if(item.apu) { ['mat', 'sub', 'mo', 'eq'].forEach(t => { if(item.apu[t] && Array.isArray(item.apu[t])) { item.apu[t].forEach(mat => { if(mat.corte_url) anexos.push({ desc: (item.desc || 'Item') + ` - Plano: ${mat.d || ''}`, img: mat.corte_url }); }); } }); }
 
                     let cant = stripZeros(item.cant); let pu = stripZeros(item.pu); const totalItem = cant * pu; subtotal += totalItem;
-                    rows.push([{content: desc, _type:'item_desc', _title: item.desc||'-'}, item.und || 'glb', cant, fMoney(pu), fMoney(totalItem)]);
+                    rows.push([{content: desc, _type:'item_desc', _title: tituloItem(item, pu), _credito: pu < 0}, item.und || 'glb', cant, celdaMonto(pu), celdaMonto(totalItem)]);
                 }
             });
 
@@ -280,7 +286,7 @@
                     }]);
                 } else {
                     if (item.activo === false) return;
-                    let _descTitle = item.desc || '-';
+                    let _descTitle = tituloItem(item, stripZeros(item.pu));
                     let desc = _descTitle;
                     if (item.feat) {
                         const lineas = item.feat.split('\n');
@@ -312,15 +318,15 @@
                     sumConImp += conImp;
 
                     rows.push([
-                        {content: desc, _type:'item_desc', _title: _descTitle},
+                        {content: desc, _type:'item_desc', _title: _descTitle, _credito: pu < 0},
                         item.und || 'glb',
                         cant,
-                        fMoney(pu),
+                        celdaMonto(pu),
                         // col 4: separator antes de impuestos — borde izquierdo grueso via didDrawCell
-                        fMoney(total),
-                        fMoney(iva),
-                        fMoney(it),
-                        { content: fMoney(conImp), styles: { fontStyle: 'bold', textColor: [0, 110, 0] } }
+                        celdaMonto(total),
+                        celdaMonto(iva),
+                        celdaMonto(it),
+                        { content: fMoneyS(conImp), styles: { fontStyle: 'bold', textColor: [0, 110, 0] } }
                     ]);
                 }
             });

@@ -146,6 +146,23 @@ await prueba('cotización: un capítulo apagado (todos sus ítems con el ojo apa
     }
 });
 
+await prueba('cotización: un ítem de crédito (total negativo) sale como línea de DESCUENTO y resta al subtotal', async () => {
+    const d = conPresupuesto();
+    d.proyectos.cliA.proyA.presupuesto.impuestos = false;
+    d.proyectos.cliA.proyA.presupuesto.descuento = 0;
+    d.proyectos.cliA.proyA.presupuesto.items.push({ type: 'chapter', name: 'Creditos' }, { desc: 'Credito tubines recuperados', und: 'glb', cant: 1, pu: -6913.27, signo: 'negativo', apu: { signo: -1 } },
+        { desc: 'Credito apagado', und: 'glb', cant: 1, pu: -500, activo: false });
+    const suma = Math.round(d.proyectos.cliA.proyA.presupuesto.items.filter((x) => x.type !== 'chapter' && x.activo !== false).reduce((s, x) => s + x.cant * x.pu, 0) * 100) / 100;
+    for (const modo of [undefined, 'impuestos_por_item']) {
+        const r = await D.generar(crearAlmacenMemoria(d, D.RUTAS, D.ARCHIVOS), { tipo: 'cotizacion', cid: 'cliA', pid: 'proyA', ...(modo ? { modo } : {}) });
+        const txt = await textoPdf(r.base64);
+        assert.match(txt.toUpperCase(), /DESCUENTO: CREDITO TUBINES RECUPERADOS/, modo || 'normal');
+        assert.match(txt, /-6\.913,27/);
+        assert.doesNotMatch(txt.toUpperCase(), /CREDITO APAGADO/, 'apagado no sale ni resta');
+        if (!modo) assert.ok(txt.includes(suma.toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })), 'subtotal con el crédito restado: ' + suma);
+    }
+});
+
 await prueba('cotización: normal (vertical) e impuestos por ítem (horizontal), con anexo fotográfico y nombre de archivo', async () => {
     const al = crearAlmacenMemoria(conPresupuesto(), D.RUTAS, D.ARCHIVOS);
     const n = await D.generar(al, { tipo: 'cotizacion', cid: 'cliA', pid: 'proyA' });
