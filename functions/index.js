@@ -271,7 +271,10 @@ const GEMINI_PROXY_OPTS = {
     memory: "2GiB",
     cpu: 1,
     concurrency: 4,
-    minInstances: 1,
+    // Sin instancia fija: con 2 GiB + 1 vCPU prendidos las 24 h costaba ~USD 19/mes
+    // (facturación dic-2026). La primera llamada después de un rato quieto paga unos
+    // segundos de arranque en frío.
+    minInstances: 0,
     region: "us-central1",
     invoker: "public",
     cors: false,
