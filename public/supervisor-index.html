@@ -7,6 +7,8 @@
     <script src="https://unpkg.com/@phosphor-icons/web" defer></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-database-compat.js"></script>
+    <script src="/js/fotos-storage.js?v=1"></script>
+    <script src="/js/proyectos-liviano.js?v=1"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-auth-compat.js"></script>
     <script>
         window._rubikFirebaseConfig = window._rubikFirebaseConfig || {
@@ -95,7 +97,8 @@
         const cont = document.getElementById('list-projects');
         cont.innerHTML = "";
 
-        db.ref('proyectos').once('value', snap => {
+        // Solo campos simples + licitaciones (js/proyectos-liviano.js)
+        RubikProyectos.leer({ campos: ['licitaciones'], incluir: p => !!p.licitaciones }).then(v => RubikProyectos.snapshot(v)).then(snap => {
             let found = false;
             snap.forEach(cliSnap => {
                 cliSnap.forEach(proySnap => {

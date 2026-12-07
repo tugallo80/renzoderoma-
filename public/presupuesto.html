@@ -27,6 +27,7 @@
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-database-compat.js"></script>
+    <script src="/js/fotos-storage.js?v=1"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-storage-compat.js"></script>
     <script>
         window._rubikFirebaseConfig = window._rubikFirebaseConfig || {
@@ -2623,9 +2624,14 @@ util=50, ind=10 siempre (enteros).`;
             // Imagen de contexto (cotización de proveedor, foto adicional del panel ctx)
             if (data[idx].ctx_img) {
                 _regenFullPrompt += '\n\nIMAGEN DE CONTEXTO ADJUNTA: puede ser una cotización de proveedor con precios (extraé y usá esos precios en el APU) o foto de referencia del ítem.';
-                if (data[idx].ctx_img.startsWith('data:')) {
+                if (data[idx].ctx_img.startsWith('data:') || data[idx].ctx_img.startsWith('http')) {
                     try {
-                        const _ctxComp = await _compressB64(data[idx].ctx_img, 512, 0.45);
+                        let _ctxSrc = data[idx].ctx_img;
+                        if (_ctxSrc.startsWith('http')) {   // ya subida a Storage (js/fotos-storage.js)
+                            const _blob = await (await fetch(_ctxSrc)).blob();
+                            _ctxSrc = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(_blob); });
+                        }
+                        const _ctxComp = await _compressB64(_ctxSrc, 512, 0.45);
                         _regenImgParts.push({ inlineData: { data: _ctxComp.split(',')[1], mimeType: 'image/jpeg' } });
                     } catch(_ce) {}
                 }

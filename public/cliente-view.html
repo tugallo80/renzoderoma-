@@ -29,6 +29,8 @@
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-database-compat.js"></script>
+    <script src="/js/fotos-storage.js?v=1"></script>
+    <script src="/js/proyectos-liviano.js?v=1"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-storage-compat.js"></script>
     <script>
         window._rubikFirebaseConfig = window._rubikFirebaseConfig || {
@@ -3245,7 +3247,9 @@ Solicitud: ${texto}`;
 
     // Leer historial de TODOS los proyectos para referencias de precio reales
     // (no solo del cliente actual — precios de mercado de Rubik)
-    firebase.database().ref('proyectos').once('value', snap => {
+    // Solo presupuesto/items y la propuesta (js/proyectos-liviano.js), no el proyecto entero
+    RubikProyectos.leer({ campos: ['presupuesto/items', 'negociacion/propuesta'], incluir: p => !!p.presupuesto })
+      .then(v => RubikProyectos.snapshot(v)).then(snap => {
         if (!snap.exists()) return;
         historialProyectos = [];
         snap.forEach(clientSnap => {

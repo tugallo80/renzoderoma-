@@ -14,6 +14,7 @@
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-database-compat.js"></script>
+    <script src="/js/fotos-storage.js?v=1"></script>
     <!-- Agregar Firebase Storage -->
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-storage-compat.js"></script>
     <script>
@@ -856,19 +857,28 @@
 
     let supervisoresData = {}; // { wid: { nombre, proyectos: { pid: { depositos, gastos, extras } } } }
 
+    let _proyectosVivos = false;
+    const _primerValorProyectos = new Promise(resolver => {
+        db.ref('proyectos').on('value', snap => {
+            proyectosData = _proyectosSinArchivados(snap.val() || {});   // siempre el último valor
+            if (!_proyectosVivos) { _proyectosVivos = true; resolver(snap); return; }   // el primero lo dibuja cargarTesoreraData
+            _reRenderTesoreria();
+        }, () => resolver({ val: () => null }));
+    });
+
     async function cargarTesoreraData() {
         // Use allSettled so a permission error on one path doesn't kill the rest
         const safe = ref => db.ref(ref).once('value').catch(() => ({ val: () => null }));
         try {
             const [proySnap, ingSnap, compSnap, cancSnap, supSnap, personalSnap] = await Promise.all([
-                safe('proyectos'),
+                _primerValorProyectos,   // el mismo listener vivo: /proyectos se baja una sola vez
                 safe('ingresos'),
                 safe('compras_facturadas'),
                 safe('cancheos'),
                 safe('supervisores'),
                 safe('personal')
             ]);
-            proyectosData         = _proyectosSinArchivados(proySnap.val() || {});
+            // proyectosData ya lo llena el listener (_primerValorProyectos), siempre con el último valor
             ingresosData          = _sinAnuladas(ingSnap.val());   // facturas de venta anuladas: no cuentan en Impuestos
             comprasFacturadasData = _sinAnuladas(compSnap.val());
             cancheosData          = cancSnap.val()  || {};
@@ -897,7 +907,7 @@
     // Compras registradas con /api/compras (docs/sesiones/07-compras.md): cuentan como egreso en el balance
     var comprasData = {};   // var: calcularBalancesGlobales puede correr antes de esta línea
     db.ref('compras').on('value', snap => { comprasData = _sinAnuladas(snap.val()); calcularBalancesGlobales(); }, () => {});
-    cargarTesoreraData().then(_escucharProyectosEnVivo);
+    cargarTesoreraData();
 
     // Proyectos en vivo: los pagos cargados en Compras (u otra pestaña) entran sin recargar la página,
     // y los PDFs (balance, planillas, contratistas) salen con los datos al día.
@@ -915,13 +925,8 @@
             } catch(e) { console.warn('Re-render tesorería:', e); }
         }, 400);
     }
-    function _escucharProyectosEnVivo() {
-        const ref = db.ref('proyectos');
-        const poner = snap => { proyectosData[snap.key] = _sinArchivados(snap.val()); _reRenderTesoreria(); };
-        ref.on('child_added', poner);
-        ref.on('child_changed', poner);
-        ref.on('child_removed', snap => { delete proyectosData[snap.key]; _reRenderTesoreria(); });
-    }
+    // Un solo listener de /proyectos para toda la pantalla. Antes: once() al cargar + child_added (baja todo otra vez)
+    // + once() en Estado de cuenta y en Recargar planillas. Ahora se baja una vez y después llegan solo los cambios.
 
     window._recalcularBalances = () => calcularBalancesGlobales();
     function calcularBalancesGlobales() {
@@ -1431,8 +1436,8 @@
                 db.ref(ref).once('value').catch(() => ({ val: () => null })),
                 timeout8s()
             ]);
-            const [proySnap, persSnap] = await Promise.all([safe('proyectos'), safe('personal')]);
-            proyectosData = proySnap.val() ? _proyectosSinArchivados(proySnap.val()) : proyectosData;
+            // /proyectos ya llega en vivo (_primerValorProyectos): solo se recarga personal
+            const persSnap = await safe('personal');
             personalData  = persSnap.val() || personalData;
         } catch(e) { console.warn('Recarga parcial:', e); }
         if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ph-bold ph-arrows-clockwise"></i>'; }
@@ -3645,12 +3650,10 @@
         _ecData.clear();
 
         try {
-            const [snapClientes, snapProyectos] = await Promise.all([
-                db.ref('clientes').once('value'),
-                db.ref('proyectos').once('value'),
-            ]);
+            // /proyectos ya está en memoria y al día (listener único): no se vuelve a bajar
+            const [snapClientes] = await Promise.all([db.ref('clientes').once('value'), _primerValorProyectos]);
             const clientes   = snapClientes.val()  || {};
-            const proyectosR = snapProyectos.val() || {};
+            const proyectosR = proyectosData || {};   // sin archivados (igual se saltaban abajo)
 
             const resumen = [];
             Object.entries(proyectosR).forEach(([cid, proysPorCliente]) => {
