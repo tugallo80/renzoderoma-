@@ -9,7 +9,9 @@
  *   - Texto / presupuesto / cotización → Claude (Anthropic)
  *   - Ingesta base de datos (materiales, APU, MO) → Claude
  *   - Generación de renders: Claude optimiza el prompt → Gemini genera la imagen
- *   - WhatsApp bot → Gemini
+ *   - WhatsApp bot → Claude Haiku 5.5 (respaldo Gemini si la API de Claude falla)
+ *   - Modelos de texto: claude-haiku-5-5 (defecto) / claude-sonnet-5-5 (advancedModel), ver functions/claude.js
+ *   - Pedidos con model "gemini-*" (texto/visión) → Claude primero, Gemini de respaldo
  *
  * El frontend llama a las funciones a través de Firebase Hosting rewrites:
  *   /api/gemini    -> geminiProxy
@@ -115,79 +117,12 @@ exports.renderTurno = require("./render").crearTrigger({ GEMINI_API_KEY, esHub }
 // Páginas de los PDF de los requerimientos como imágenes + texto, para que Claude lea los planos (functions/pdf)
 exports.pdfPaginas = require("./pdf").crearTrigger();
 
-// ── Claude helpers ────────────────────────────────────────────────────────────
-
-/** Convierte partes de formato Gemini a bloques de contenido de Claude */
-function geminiPartsToClaudeContent(parts) {
-    return parts.map(p => {
-        if (p.text !== undefined) return { type: "text", text: p.text };
-        const inline = p.inlineData || p.inline_data;
-        if (inline) {
-            const mime = inline.mimeType || inline.mime_type || "image/jpeg";
-            if (mime === "application/pdf") {
-                return { type: "document", source: { type: "base64", media_type: "application/pdf", data: inline.data } };
-            }
-            return { type: "image", source: { type: "base64", media_type: mime, data: inline.data } };
-        }
-        return { type: "text", text: JSON.stringify(p) };
-    });
-}
-
-/** Llama a Claude API con retry para errores transitorios (529 overloaded, 503, 502).
- *  Usa prompt caching en el system prompt para reducir costos ~80% en requests repetidos. */
-async function llamarClaude(anthropicKey, messages, systemText, maxTokens, model) {
-    const body = {
-        model: model || "claude-haiku-4-5-20251001",
-        max_tokens: Math.min(maxTokens || 4096, 16000),
-        messages,
-    };
-    // Prompt caching: cachea el system prompt (se reutiliza por 5 min, costo 10% en hits)
-    if (systemText) {
-        body.system = [{ type: "text", text: systemText, cache_control: { type: "ephemeral" } }];
-    }
-
-    const reqHeaders = {
-        "x-api-key": anthropicKey,
-        "anthropic-version": "2023-06-01",
-        "anthropic-beta": "prompt-caching-2024-07-31",
-        "Content-Type": "application/json",
-    };
-    const reqBodyStr = JSON.stringify(body);
-
-    let lastErr;
-    for (let attempt = 0; attempt < 3; attempt++) {
-        if (attempt > 0) await new Promise(r => setTimeout(r, 3000 * attempt));
-        let res;
-        const ctrl = new AbortController();
-        const tId = setTimeout(() => ctrl.abort(), 120000);
-        try {
-            res = await fetch("https://api.anthropic.com/v1/messages", {
-                method: "POST",
-                headers: reqHeaders,
-                body: reqBodyStr,
-                signal: ctrl.signal,
-            });
-            clearTimeout(tId);
-        } catch (netErr) {
-            clearTimeout(tId);
-            lastErr = netErr;
-            console.warn(`[llamarClaude] error intento ${attempt + 1}:`, netErr.message);
-            continue;
-        }
-        // Retry en errores transitorios de Anthropic
-        if (res.status === 529 || res.status === 503 || res.status === 502) {
-            lastErr = new Error(`Claude API transitorio ${res.status} (intento ${attempt + 1})`);
-            console.warn(`[llamarClaude]`, lastErr.message);
-            continue;
-        }
-        const data = await res.json();
-        if (!res.ok) {
-            throw new Error(`Claude API ${res.status}: ${data?.error?.message || JSON.stringify(data)}`);
-        }
-        return data.content?.find(b => b.type === "text")?.text || "";
-    }
-    throw lastErr || new Error("Claude API: sin respuesta tras 3 intentos");
-}
+// ── Claude helpers (SDK oficial, Haiku 5.5 / Sonnet 5.5: functions/claude.js) ──
+const {
+    llamarClaude, llamarClaudeDetalle, RechazoClaude, MODELO_RAPIDO, MODELO_AVANZADO,
+    textoDeSystemInstruction, mensajesDesdeCuerpo, instruccionJSON, limpiarJSON,
+    respuestaFormatoGemini, rechazoFormatoGemini,
+} = require("./claude");
 
 /**
  * Claude optimiza el prompt antes de enviarlo a Gemini para generación de imagen.
@@ -437,7 +372,29 @@ exports.geminiProxy = onRequest(GEMINI_PROXY_OPTS, async (req, res) => {
         const systemInstruction = body.systemInstruction;
 
         // ── Ruta Gemini directa: si body.model empieza con "gemini-" y no es imagen ──
+        // Ahora va primero a Claude (Haiku 5.5, effort low; Sonnet 5.5 si advancedModel) y responde en forma
+        // Gemini. Si Claude falla por error de API (sin saldo, 429 sostenido, 5xx tras reintentos), sigue la
+        // llamada Gemini original de abajo para que la app no se corte.
         if (!body.generateImage && typeof body.model === "string" && body.model.startsWith("gemini-")) {
+            try {
+                const sysClaude = (textoDeSystemInstruction(systemInstruction) || "") + instruccionJSON(generationConfig);
+                const r = await llamarClaudeDetalle(
+                    anthropicKey,
+                    mensajesDesdeCuerpo(body),
+                    sysClaude.trim() || null,
+                    Math.min(generationConfig?.maxOutputTokens || 8192, 16000),
+                    body.advancedModel === true ? MODELO_AVANZADO : MODELO_RAPIDO
+                );
+                if (instruccionJSON(generationConfig)) r.texto = limpiarJSON(r.texto);
+                return res.status(200).json(respuestaFormatoGemini(r));
+            } catch (e) {
+                if (e instanceof RechazoClaude) {
+                    console.warn("[geminiProxy] " + e.message);
+                    return res.status(200).json(rechazoFormatoGemini());
+                }
+                console.warn(`[geminiProxy] Claude falló (${e.status || e.name}: ${e.message}); respaldo a Gemini ${body.model}`);
+            }
+
             const primaryModel = body.model;
             const fallbackModel = "gemini-3.8-flash";
             const promptText = body.text || body.prompt || "";
@@ -653,58 +610,37 @@ MATERIALES — ESPEJOS/VIDRIO: Estructura = tubín + espejo. NO plancha galvaniz
 
 
         let systemText = null;
-        if (systemInstruction) {
-            if (typeof systemInstruction === "string") {
-                systemText = systemInstruction + DOMAIN_SUFFIX;
-            } else if (Array.isArray(systemInstruction.parts)) {
-                systemText = systemInstruction.parts.map(p => p.text || "").join("\n") + DOMAIN_SUFFIX;
-            } else if (typeof systemInstruction.text === "string") {
-                systemText = systemInstruction.text + DOMAIN_SUFFIX;
-            }
+        const sysBase = textoDeSystemInstruction(systemInstruction);
+        if (sysBase !== null) {
+            systemText = sysBase + DOMAIN_SUFFIX;
         } else if (body.skipDomain) {
             systemText = null;
         } else {
             systemText = DOMAIN_SUFFIX.trim();
         }
+        const pideJSON = instruccionJSON(generationConfig);
+        if (pideJSON) systemText = (systemText || "") + pideJSON;
 
-        let messages;
-        if (body.contents) {
-            messages = body.contents.map(c => ({
-                role: c.role === "model" ? "assistant" : "user",
-                content: geminiPartsToClaudeContent(c.parts || []),
-            }));
-        } else if (Array.isArray(body.parts)) {
-            messages = [{ role: "user", content: geminiPartsToClaudeContent(body.parts) }];
-        } else if (typeof body.prompt === "string" || typeof body.text === "string") {
-            const content = [];
-            if (body.image) {
-                // Acepta string base64 puro O objeto { data, mimeType }
-                const imgData = typeof body.image === "string" ? body.image : body.image?.data;
-                const imgMime = (typeof body.image === "object" && body.image?.mimeType) ? body.image.mimeType : "image/jpeg";
-                if (imgData) {
-                    content.push({ type: "image", source: { type: "base64", media_type: imgMime, data: imgData } });
-                }
-            }
-            content.push({ type: "text", text: body.prompt || body.text });
-            messages = [{ role: "user", content }];
-        } else {
-            throw new Error("El body debe contener 'contents', 'parts', 'prompt' o 'text'");
-        }
+        const messages = mensajesDesdeCuerpo(body);
 
-        // advancedModel=true usa Sonnet para cotizaciones/APU complejos; default Haiku para tareas simples
-        const chosenModel = body.advancedModel === true ? "claude-sonnet-4-6" : "claude-haiku-4-5";
+        // advancedModel=true usa Sonnet 5.5 para cotizaciones/APU complejos; default Haiku 5.5 para tareas simples
+        const chosenModel = body.advancedModel === true ? MODELO_AVANZADO : MODELO_RAPIDO;
         const maxOut = body.advancedModel === true
             ? Math.min(generationConfig?.maxOutputTokens || 16000, 16000)
             : generationConfig?.maxOutputTokens;
 
-        const text = await llamarClaude(anthropicKey, messages, systemText, maxOut, chosenModel);
-        const finalText = text;
+        let r;
+        try {
+            r = await llamarClaudeDetalle(anthropicKey, messages, systemText, maxOut, chosenModel);
+        } catch (e) {
+            if (!(e instanceof RechazoClaude)) throw e;
+            console.warn("[geminiProxy] " + e.message);
+            return res.status(200).json(rechazoFormatoGemini());
+        }
+        if (pideJSON) r.texto = limpiarJSON(r.texto);
 
         // Devolver en formato Gemini para que el frontend existente lo lea sin cambios
-        return res.status(200).json({
-            candidates: [{ content: { parts: [{ text: finalText }], role: "model" }, finishReason: "STOP" }],
-            promptFeedback: null,
-        });
+        return res.status(200).json(respuestaFormatoGemini(r));
 
     } catch (error) {
         console.error("geminiProxy error:", error);
@@ -976,7 +912,7 @@ const WA_OPTS = {
     region: "us-central1",
     memory: "512MiB",
     timeoutSeconds: 60,
-    secrets: [WHATSAPP_TOKEN, WHATSAPP_VERIFY_TOKEN, GEMINI_API_KEY],
+    secrets: [WHATSAPP_TOKEN, WHATSAPP_VERIFY_TOKEN, GEMINI_API_KEY, ANTHROPIC_API_KEY],
     invoker: "public",
 };
 
@@ -1042,23 +978,44 @@ exports.whatsappWebhook = onRequest(WA_OPTS, async (req, res) => {
         console.log("[whatsappWebhook] mensaje de", rol);
         const historial = await leerHistorial(db, from);
         const systemPrompt = buildPrompt(rol, nombre, contexto, historial, textoUsuario);
-        const parts = [];
-        if (imagenB64) parts.push({ inlineData: { mimeType: imagenMime, data: imagenB64 } });
-        parts.push({ text: textoUsuario });
-        const geminiRes = await fetch(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + geminiKey,
-            {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    systemInstruction: { parts: [{ text: systemPrompt }] },
-                    contents: [{ role: "user", parts }],
-                    generationConfig: { temperature: 0.7, maxOutputTokens: 800 }
-                })
+        // Claude Haiku 5.5 (effort low) con texto e imagen; si la API de Claude falla, respaldo a Gemini.
+        let respuesta = null;
+        try {
+            const content = [];
+            if (imagenB64) content.push({ type: "image", source: { type: "base64", media_type: imagenMime, data: imagenB64 } });
+            content.push({ type: "text", text: textoUsuario });
+            // Tope corto (WA_OPTS da 60 s): si Claude no responde, queda tiempo para el respaldo
+            const rc = await llamarClaudeDetalle(ANTHROPIC_API_KEY.value(), [{ role: "user", content }], systemPrompt, 1500, MODELO_RAPIDO,
+                { timeout: 25000, maxRetries: 1 });
+            respuesta = rc.texto.trim() ||
+                "No pude procesar tu consulta en este momento.";
+        } catch (e) {
+            if (e instanceof RechazoClaude) {
+                console.warn("[whatsappWebhook] " + e.message);
+                respuesta = "No pude procesar tu consulta en este momento.";
+            } else {
+                console.warn(`[whatsappWebhook] Claude falló (${e.status || e.name}: ${e.message}); respaldo a Gemini`);
             }
-        );
-        const geminiData = await geminiRes.json();
-        const respuesta  = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || "No pude procesar tu consulta en este momento.";
+        }
+        if (respuesta === null) {
+            const parts = [];
+            if (imagenB64) parts.push({ inlineData: { mimeType: imagenMime, data: imagenB64 } });
+            parts.push({ text: textoUsuario });
+            const geminiRes = await fetch(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + geminiKey,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        systemInstruction: { parts: [{ text: systemPrompt }] },
+                        contents: [{ role: "user", parts }],
+                        generationConfig: { temperature: 0.7, maxOutputTokens: 800 }
+                    })
+                }
+            );
+            const geminiData = await geminiRes.json();
+            respuesta  = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || "No pude procesar tu consulta en este momento.";
+        }
         // El historial no puede frenar la respuesta: si falla, se registra y Kay contesta igual.
         try {
             await guardarHistorial(db, from, textoUsuario, respuesta, nombre, rol);
