@@ -44,7 +44,7 @@
     <script src="/js/auth-guard.js?v=4"></script>
     <script src="/js/registrar-sw-hub.js?v=1"></script>
     <script src="/js/compartidos-3d.js?v=1"></script>
-    <script src="/js/apu-utils.js?v=2"></script>
+    <script src="/js/apu-utils.js?v=3"></script>
     <script src="/js/lector-3d.js?v=2"></script>
     <script src="/js/importar-3d.js?v=3" defer></script>
     <script src="/js/agente-nucleo.js?v=4"></script>
@@ -613,8 +613,8 @@
                 const norm = ApuUtils.normalizeApu(item.apu, item);
                 item.apu.mat = norm.mat; item.apu.mo = norm.mo;
                 item.apu.eq = norm.eq;  item.apu.sub = norm.sub;
-                if (norm.util) item.apu.util = norm.util;
-                if (norm.ind)  item.apu.ind  = norm.ind;
+                if (norm.util != null) item.apu.util = norm.util;   // un 0 guardado se respeta
+                if (norm.ind != null)  item.apu.ind  = norm.ind;
             }
         });
         if (d.fecha) document.getElementById('h-date').value = d.fecha;
@@ -766,7 +766,7 @@
                 let priceChanged = false;
 
                 if (item.apu) {
-                    let dir = 0;
+                    let dir = 0, moBase = 0;
                     ['mat', 'mo', 'eq', 'sub'].forEach(t => {
                         if (item.apu[t]) {
                             item.apu[t].forEach(x => {
@@ -781,14 +781,17 @@
                                     let newP = stripZeros(dbRef.p || dbRef.pu || 0);
                                     if (x.p !== newP) { x.p = newP; priceChanged = true; count++; }
                                 }
-                                dir += vFilaApu(x);
+                                if (t === 'mo') moBase += vFilaApu(x); else dir += vFilaApu(x);
                             });
                         }
                     });
                     
                     if (priceChanged) {
-                        let ind = stripZeros(item.apu.ind) || 10;
-                        let util = stripZeros(item.apu.util) || 15;
+                        // Igual que la ventana APU: cargas sociales sobre la MO, y un 0 % guardado se respeta
+                        // (el valor por defecto solo si el campo no existe).
+                        const pct = (v, d) => (v == null || v === '' || !isFinite(parseFloat(v))) ? d : stripZeros(v);
+                        let cs = pct(item.apu.cs, 0), ind = pct(item.apu.ind, 10), util = pct(item.apu.util, 15);
+                        dir += moBase * (1 + cs/100);
                         item.pu = stripZeros(signoApu(item.apu) * dir * (1 + (ind/100)) * (1 + (util/100)));
                     }
                 } else {
@@ -1245,8 +1248,8 @@
             data[i].apu.mo  = norm.mo;
             data[i].apu.eq  = norm.eq;
             data[i].apu.sub = norm.sub;
-            if (!data[i].apu.util) data[i].apu.util = norm.util;
-            if (!data[i].apu.ind)  data[i].apu.ind  = norm.ind;
+            if (data[i].apu.util == null) data[i].apu.util = norm.util;   // 0 % es un valor válido
+            if (data[i].apu.ind == null)  data[i].apu.ind  = norm.ind;
             if (data[i].apu.cs == null) data[i].apu.cs = norm.cs;
         }
         renderApuList('sub'); renderApuList('mat'); renderApuList('mo'); renderApuList('eq');

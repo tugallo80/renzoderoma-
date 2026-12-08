@@ -1244,6 +1244,33 @@ prueba('ítem de crédito con filas que restan: −6.913,27 (crédito −13.340,
     assert.equal(B.aplicarOperaciones(null, [ops[0], Object.assign({}, ops[1], { signo: 'raro' })], c, nuevoId).resultados[1].ok, false);
 });
 
+prueba('recargos en 0 se respetan (utilidad 0 %): "Arco Paceña con logo luminoso" da 24.898,25, no 37.347,38', async () => {
+    const vm = await import('node:vm');
+    const caja = { window: {}, console }; vm.createContext(caja);
+    vm.runInContext(readFileSync(new URL('../../public/js/apu-utils.js', import.meta.url), 'utf8'), caja);
+    const U = caja.window.ApuUtils;
+    const f = (d, q, p) => ({ d, u: 'u', q, p });
+    const apu = { cs: 0, ind: 10, util: 0,
+        mat: [f('alucobond', 14.75, 600), f('tubin 30', 25, 120), f('tubin 40', 0.75, 180), f('pegamento', 12, 85), f('anticorrosivo', 2.5, 85), f('electrodo', 4, 30), f('disco', 8, 12),
+            f('pernos', 8, 12), f('acrilico', 1.5, 587), f('led', 120, 3.5), f('neon', 29.5, 20), f('canal', 29.5, 8), f('fuente', 2, 180), f('cableado', 1, 200), f('tubo', 1.5, 185.85),
+            f('mariposa', 1, 50), f('duco', 0.25, 120)],
+        mo: [f('soldador', 5.5, 300), f('armador', 6, 200), f('ayudante', 8, 120), f('laser', 3.5, 300), f('letras', 24, 25), f('electricista', 2.5, 200), f('pintor', 0.5, 200)], eq: [], sub: [] };
+    const n = U.normalizeApu(apu, { apu });
+    assert.equal(n.util, 0); assert.equal(n.ind, 10); assert.equal(n.cs, 0);
+    const r2 = (x) => Math.round(x * 100) / 100;
+    assert.equal(r2(U.calcPuFromApu(n)), 24898.25);
+    assert.equal(r2(U.calcPuFromApu(Object.assign({}, n, { util: 50 }))), 37347.38, 'lo que mostraba la ventana');
+    assert.equal(L.calcPu(apu), 24898.25);
+    // sin el campo: el valor por defecto de siempre
+    const sin = U.normalizeApu({ mat: apu.mat, mo: apu.mo }, {});
+    assert.equal(sin.util, 50); assert.equal(sin.ind, 10); assert.equal(sin.cs, 55);
+    assert.equal(U.normalizeApu({ mat: apu.mat, util: '0', ind: 0, cs: '' }, {}).util, 0);
+    assert.equal(U.normalizeApu({ mat: apu.mat, util: 0.3 }, {}).util, 30, 'fracción → %');
+    // en la pantalla ya no quedan "|| 50" / "|| 10" sobre los recargos guardados
+    const html = readFileSync(new URL('../../public/presupuesto.html', import.meta.url), 'utf8');
+    assert.doesNotMatch(html, /if \(!data\[i\]\.apu\.(util|ind)\)|if \(norm\.(util|ind)\)|apu\.(util|ind)\) \|\| \d/);
+});
+
 // ------------------------------------------------------------------ correr
 for (const [nombre, fn] of pruebas) {
     try { await fn(); ok++; console.log('ok  ', nombre); }
