@@ -24,10 +24,16 @@
         return Object.assign({}, r, { d: d, u: u, q: q, p: p });
     }
 
+    // Un 0 guardado es un 0 (ej. utilidad 0 %): el valor por defecto solo si el campo no existe o no es un número.
     function normPct(v, fallback) {
-        var n = parseFloat(v) || 0;
+        var n = (v == null || v === '') ? NaN : parseFloat(v);
+        if (!isFinite(n)) return fallback != null ? fallback : null;
         if (n > 0 && n < 1) return Math.round(n * 100);
-        return n || fallback || null;
+        return n;
+    }
+    function primerPct(a, b, porDefecto) {
+        var x = normPct(a, null); if (x != null) return x;
+        x = normPct(b, null); return x != null ? x : porDefecto;
     }
 
     function normalizeApu(raw, itemRoot) {
@@ -67,8 +73,8 @@
 
         apuSource = apuSource || {};
 
-        var util = normPct(apuSource.util, 50) || normPct(itemRoot && itemRoot.util, 50) || 50;
-        var ind  = normPct(apuSource.ind,  10) || normPct(itemRoot && itemRoot.ind,  10) || 10;
+        var util = primerPct(apuSource.util, itemRoot && itemRoot.util, 50);
+        var ind  = primerPct(apuSource.ind,  itemRoot && itemRoot.ind,  10);
         var csRaw = apuSource.cs != null ? apuSource.cs : (itemRoot && itemRoot.cs != null ? itemRoot.cs : null);
         var cs = csRaw !== null ? (normPct(csRaw, 0) || 0) : 55; // 55% cargas sociales Bolivia por defecto
 
@@ -96,13 +102,13 @@
     function calcPuFromApu(apuObj) {
         var moBase = 0;
         (apuObj.mo || []).forEach(function(x) { moBase += valorFila(x); });
-        var cs = apuObj.cs != null ? parseFloat(apuObj.cs) : 55;
+        var cs = normPct(apuObj.cs, 55);
         var csAmt = moBase * cs / 100;
         var dir = moBase + csAmt;
         ['mat','eq','sub'].forEach(function(t) {
             (apuObj[t] || []).forEach(function(x) { dir += valorFila(x); });
         });
-        return signoApu(apuObj) * dir * (1 + (apuObj.ind || 10) / 100) * (1 + (apuObj.util || 50) / 100);
+        return signoApu(apuObj) * dir * (1 + normPct(apuObj.ind, 10) / 100) * (1 + normPct(apuObj.util, 50) / 100);
     }
 
     global.ApuUtils = { toApuArr: toApuArr, normApuRow: normApuRow, normPct: normPct, normalizeApu: normalizeApu, calcPuFromApu: calcPuFromApu, valorFila: valorFila, signoApu: signoApu };

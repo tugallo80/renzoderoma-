@@ -3323,7 +3323,8 @@ ${imgParts.length>0?`Analiza las ${imgParts.length} imagen(es) adjunta(s).`:'Sin
 
             _cotizProdResult = parsed[0];
             const apu = _cotizProdResult.apu || {};
-            const util = _cotizProdResult.util || 50, ind = _cotizProdResult.ind || 10;
+            const _pct = (v, d) => (v == null || v === '' || !isFinite(parseFloat(v))) ? d : parseFloat(v);   // 0 % se respeta
+            const util = _pct(_cotizProdResult.util, 50), ind = _pct(_cotizProdResult.ind, 10);
             const matTotal = (apu.mat||[]).reduce((s,r)=>s+(r.q||0)*(r.p||0),0);
             const moTotal  = (apu.mo||[]).reduce((s,r)=>s+(r.q||0)*(r.p||0),0);
             const eqTotal  = (apu.eq||[]).reduce((s,r)=>s+(r.q||0)*(r.p||0),0);
