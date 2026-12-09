@@ -271,7 +271,7 @@ const HERRAMIENTAS = [
             const pres = (await al.leer(`proyectos/${e.cid}/${e.pid}/presupuesto`)) || {};
             const items = lista(pres.items);
             const salida = { proyecto: nombre, estado: typeof estado === "string" ? estado : "planificacion", ...totalItems(items),
-                impuestos: pres.impuestos || undefined, descuento: pres.descuento || pres.descuento_pct ? { bs: pres.descuento || 0, pct: pres.descuento_pct || 0 } : undefined, filas: [] };
+                impuestos: pres.impuestos ? "IVA 13% + IT 3%" : undefined, entrega: (pres.cond && pres.cond.entrega) || undefined, descuento: pres.descuento || pres.descuento_pct ? { bs: pres.descuento || 0, pct: pres.descuento_pct || 0 } : undefined, filas: [] };
             items.forEach((x, i) => {
                 if (x.type === "chapter") { salida.filas.push({ n: i, capitulo: x.name }); return; }
                 const f = { n: i, id: x.id || undefined, desc: x.desc, cant: `${x.cant} ${x.und || ""}`.trim(), pu: r2(x.pu), total: r2((parseFloat(x.pu) || 0) * (parseFloat(x.cant) || 0)) };
@@ -719,6 +719,8 @@ const HERRAMIENTAS = [
 HERRAMIENTAS.push(...require("./requerimientos")({ falla, proyecto, acotar, RUTAS }));
 // ---------- imágenes propias del dueño (renders de Blender): ítem y portada del proyecto — functions/mcp/imagenes-propias.js
 HERRAMIENTAS.push(...require("./imagenes-propias")({ falla, proyecto, acotar, RUTAS }));
+// ---------- impuestos, plazo de entrega y PDF del presupuesto (como la app) — functions/mcp/presupuesto-extra.js
+HERRAMIENTAS.push(...require("./presupuesto-extra")({ falla, proyecto, acotar }));
 // ---------- operar los proyectos (licitaciones…): las mismas operaciones de servidor que las pantallas — functions/mcp/operaciones.js
 HERRAMIENTAS.push(...require("./operaciones")({ falla, acotar }));
 

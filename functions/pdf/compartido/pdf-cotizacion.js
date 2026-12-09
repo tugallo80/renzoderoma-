@@ -228,6 +228,7 @@
 
             // Condiciones: nunca debajo del pie de página
             const _lineasCond = [`• Pago: ${cond.pago || '-'}`, `• Validez: ${cond.validez || '-'}`];
+            if (cond.entrega) _lineasCond.push(`• Entrega: ${cond.entrega}`);
             if(!!cond.montaje) _lineasCond.push(`• Incluye Montaje`);
             if(!!cond.desmontaje) _lineasCond.push(`• Incluye Desmontaje`);
             if (finalY + 7 + _lineasCond.length * 5 > _limite) { doc.addPage(); finalY = 25; }
@@ -424,11 +425,12 @@
 
             finalY += 12;
             // Condiciones: nunca debajo del pie de página (el pie ocupa los últimos ~16 mm)
-            if (finalY + 6 + 4 * 5 > doc.internal.pageSize.getHeight() - 22) { doc.addPage(); finalY = 25; }
+            if (finalY + 6 + 5 * 5 > doc.internal.pageSize.getHeight() - 22) { doc.addPage(); finalY = 25; }
             doc.setFontSize(9); doc.setFont(undefined, 'bold'); doc.text("CONDICIONES:", 14, finalY); finalY += 6;
             doc.setFontSize(8); doc.setFont(undefined, 'normal');
             doc.text(`• Pago: ${cond.pago || '-'}`, 14, finalY); finalY += 5;
             doc.text(`• Validez: ${cond.validez || '-'}`, 14, finalY); finalY += 5;
+            if (cond.entrega) { doc.text(`• Entrega: ${cond.entrega}`, 14, finalY); finalY += 5; }
             if (!!cond.montaje) { doc.text(`• Incluye Montaje`, 14, finalY); finalY += 5; }
             if (!!cond.desmontaje) { doc.text(`• Incluye Desmontaje`, 14, finalY); finalY += 5; }
 

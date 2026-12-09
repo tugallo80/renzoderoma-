@@ -27,6 +27,7 @@ const SERVICIOS = {
             "listar_requerimientos", "leer_requerimiento",
             "enviar_por_whatsapp", "enviar_por_mail",   // Kay envía; la oficina confirma con el usuario antes (functions/envios)
             "poner_imagen_item", "poner_imagen_proyecto",   // renders propios (Blender) de la oficina como imagen del ítem / portada (nunca borran)
+            "cambiar_impuestos", "cambiar_entrega", "generar_pdf_presupuesto",   // condiciones y PDF del presupuesto (Kay lo manda por WhatsApp)
             "guardar_en_base",   // precios que aprueba Renzo: solo materiales y mano_obra, sin reemplaza (ver acotarHerramientas)
         ],
         clientes: null,   // null = todos los clientes; un objeto {cid: nombre} lo limita a esos

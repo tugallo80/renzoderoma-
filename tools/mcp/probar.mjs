@@ -1155,9 +1155,61 @@ prueba('poner_imagen_proyecto: portada del proyecto, la anterior queda en el his
 });
 const B2 = require('../../functions/agente/compartido/agente-borrador.js');
 
+// ------------------------------------------------------------------ impuestos, entrega y PDF del presupuesto (functions/mcp/presupuesto-extra.js)
+prueba('cambiar_impuestos: IVA 13% + IT 3% como calcGlobal de la app, con respaldo y presupuesto_total', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const p = () => ent.almacen.datos.proyectos.cliDemo.proyDemo;
+    p().presupuesto.descuento_pct = 10;
+    const a = await ok(ent, 'cambiar_impuestos', { ...P, impuestos: true });
+    // subtotal 2×750 = 1500 (el apagado no suma), −10% = 1350, +16% = 1566
+    assert.deepEqual(a.totales, { subtotal: 1500, descuento: 150, iva: 175.5, it: 40.5, total: 1566 });
+    assert.equal(p().presupuesto.impuestos, true); assert.equal(p().presupuesto_total, 1566); assert.ok(a.respaldo);
+    assert.ok((await ok(ent, 'cambiar_impuestos', { ...P, impuestos: true })).sin_cambio);
+    const b = await ok(ent, 'cambiar_impuestos', { ...P, impuestos: false });
+    assert.equal(b.totales.total, 1350); assert.equal(p().presupuesto.impuestos, false); assert.equal(p().presupuesto_total, 1350);
+    assert.equal((await ok(ent, 'ver_presupuesto', P)).impuestos, undefined);
+    assert.ok((await llamar(ent, 'cambiar_impuestos', { cid: 'cliDemo', pid: 'proyOtro', impuestos: true })).error, 'sin presupuesto');
+    assert.ok((await llamar(ent, 'cambiar_impuestos', { ...P, impuestos: 'si' })).error);
+});
+
+prueba('cambiar_entrega: plazo o fecha en presupuesto/cond/entrega; se lee en ver_presupuesto; vacío la borra', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const p = () => ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto;
+    p().cond = { pago: '50% / 50%', validez: '15 días' };
+    assert.equal((await ok(ent, 'cambiar_entrega', { ...P, entrega: '  15 días   hábiles ' })).entrega, '15 días hábiles');
+    assert.deepEqual(p().cond, { pago: '50% / 50%', validez: '15 días', entrega: '15 días hábiles' });
+    assert.equal((await ok(ent, 'ver_presupuesto', P)).entrega, '15 días hábiles');
+    assert.equal((await ok(ent, 'cambiar_entrega', { ...P, entrega: '20/12/2026' })).anterior, '15 días hábiles');
+    await ok(ent, 'cambiar_entrega', { ...P, entrega: '' });
+    assert.equal(p().cond.entrega, undefined); assert.equal(p().cond.pago, '50% / 50%');
+    assert.ok((await llamar(ent, 'cambiar_entrega', { ...P, entrega: 'x'.repeat(81) })).error);
+});
+
+prueba('generar_pdf_presupuesto: mismo generador que la app, con la entrega en condiciones y enlace de descarga', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.cond = { pago: '50% / 50%', validez: '15 días', entrega: '15 días hábiles' };
+    ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.impuestos = true;
+    const r = await ok(ent, 'generar_pdf_presupuesto', P);
+    assert.match(r.nombre, /^\d{4}_PROYECTO_DEMO_CLIENTE_DEMO\.pdf$/);
+    assert.match(r.url, /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/.+\/o\/documentos%2FcliDemo%2FproyDemo%2F.+\.pdf\?alt=media&token=/);
+    const f = ent.almacen.archivos.get(`documentos/cliDemo/proyDemo/${r.nombre}`);
+    assert.equal(f.mime, 'application/pdf'); assert.equal(f.buf.slice(0, 4).toString(), '%PDF'); assert.ok(r.paginas >= 1);
+    const texto = f.buf.toString('latin1');
+    assert.ok(texto.includes('Entrega: 15 d') && texto.includes('Mesa demo'), 'la entrega y los ítems salen en el PDF');
+    const r2x = await ok(ent, 'generar_pdf_presupuesto', { ...P, modo: 'impuestos_por_item' });
+    assert.match(r2x.nombre, /_CON_IMP\.pdf$/);
+    assert.match((await llamar(ent, 'generar_pdf_presupuesto', { cid: 'cliDemo', pid: 'proyOtro' })).texto, /no tiene presupuesto/);
+    const SVx = require('../../functions/mcp/servicio.js');
+    const nombres = SVx.acotarHerramientas(H, SVx.SERVICIOS.oficina).definiciones().map((d) => d.name);
+    ['cambiar_impuestos', 'cambiar_entrega', 'generar_pdf_presupuesto'].forEach((n) => assert.ok(nombres.includes(n), n));
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
-prueba('token de servicio (oficina): formato, secreto, 17 herramientas (sin aplicar ni asignar); todos los clientes o una lista', async () => {
+prueba('token de servicio (oficina): formato, secreto, 20 herramientas (sin aplicar ni asignar); todos los clientes o una lista', async () => {
     const SV = require('../../functions/mcp/servicio.js');
     const ent = crearEntorno();
     const STR = '-OwsVUU9wnT_iVM5jQ9S';
@@ -1182,7 +1234,7 @@ prueba('token de servicio (oficina): formato, secreto, 17 herramientas (sin apli
     const T = SV.acotarHerramientas(H, svc);
     const nombres = T.definiciones().map((d) => d.name).sort();
     assert.deepEqual(nombres, [...SV.SERVICIOS.oficina.herramientas].sort());
-    assert.equal(nombres.length, 17, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base + 2 de imágenes propias');
+    assert.equal(nombres.length, 20, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base + 2 de imágenes propias + 3 de condiciones/PDF');
     for (const n of ['aplicar_al_presupuesto', 'nueva_version', 'asignar_requerimiento', 'crear_cliente', 'cambiar_estado_proyecto']) {
         assert.ok(!nombres.includes(n), n); assert.ok((await ll(T, n, { cid: STR, pid: 'pS' })).error, n);
     }

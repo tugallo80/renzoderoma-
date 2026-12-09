@@ -276,6 +276,7 @@
     <div class="cond-wrapper">
         <div class="cond-box"><span class="lbl">Forma Pago</span><input id="c-pago" class="inp-cond" placeholder="50% / 50%" onchange="saveDB()"></div>
         <div class="cond-box"><span class="lbl">Validez</span><input id="c-validez" class="inp-cond" placeholder="15 días" onchange="saveDB()"></div>
+        <div class="cond-box" style="min-width:160px;"><span class="lbl">Entrega</span><input id="c-entrega" class="inp-cond" maxlength="80" placeholder="15 días hábiles o 20/12/2026" title="Plazo o fecha de entrega: sale en el PDF" onchange="saveDB()"></div>
         <div class="cond-box"><span class="lbl">Montaje</span><div class="switch-row">NO <input type="checkbox" class="toggle" id="sw-mont" onchange="calcGlobal(); saveDB()"> SI</div></div>
         <div class="cond-box"><span class="lbl">Desmontaje</span><div class="switch-row">NO <input type="checkbox" class="toggle" id="sw-desm" onchange="calcGlobal(); saveDB()"> SI</div></div>
         <div class="cond-box"><span class="lbl">Impuestos</span><div class="switch-row">NO <input type="checkbox" class="toggle" id="sw-imp" onchange="calcGlobal(); saveDB()"> SI</div></div>
@@ -621,6 +622,7 @@
         if (d.cond) {
             document.getElementById('c-pago').value = d.cond.pago || '';
             document.getElementById('c-validez').value = d.cond.validez || '';
+            document.getElementById('c-entrega').value = d.cond.entrega || '';
             document.getElementById('sw-mont').checked = d.cond.montaje || false;
             document.getElementById('sw-desm').checked = d.cond.desmontaje || false;
         }
@@ -1219,7 +1221,7 @@
                     }
                 }
             }
-            let payload = { items: data, fecha: document.getElementById('h-date').value, impuestos: document.getElementById('sw-imp').checked, descuento: parseFloat(document.getElementById('t-desc-val').value) || 0, descuento_pct: parseFloat(document.getElementById('t-desc-pct').value) || 0, cond: { pago: document.getElementById('c-pago').value, validez: document.getElementById('c-validez').value, montaje: document.getElementById('sw-mont').checked, desmontaje: document.getElementById('sw-desm').checked } };
+            let payload = { items: data, fecha: document.getElementById('h-date').value, impuestos: document.getElementById('sw-imp').checked, descuento: parseFloat(document.getElementById('t-desc-val').value) || 0, descuento_pct: parseFloat(document.getElementById('t-desc-pct').value) || 0, cond: { pago: document.getElementById('c-pago').value, validez: document.getElementById('c-validez').value, entrega: document.getElementById('c-entrega').value.trim().slice(0, 80), montaje: document.getElementById('sw-mont').checked, desmontaje: document.getElementById('sw-desm').checked } };
             payload = JSON.parse(JSON.stringify(payload));
             // update: no borra otras claves de presupuesto que escriben otros (respaldos, versiones…)
             await ref.update(payload);
@@ -2280,7 +2282,7 @@
             const pres = {
                 items: data, fecha: document.getElementById('h-date').value, impuestos: document.getElementById('sw-imp').checked,
                 descuento: parseFloat(document.getElementById('t-desc-val').value) || 0, descuento_pct: parseFloat(document.getElementById('t-desc-pct').value) || 0,
-                cond: { pago: document.getElementById('c-pago').value, validez: document.getElementById('c-validez').value,
+                cond: { pago: document.getElementById('c-pago').value, validez: document.getElementById('c-validez').value, entrega: document.getElementById('c-entrega').value.trim().slice(0, 80),
                     montaje: document.getElementById('sw-mont').checked, desmontaje: document.getElementById('sw-desm').checked },
             };
             const doc = await PdfCotizacion.generar({ jsPDF: window.jspdf.jsPDF, modo, pres, montoCierre, proyecto, cliente,

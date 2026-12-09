@@ -55,6 +55,8 @@ Te escribe desde el celular o la PC. Cada chat de este proyecto es **una cotizac
    El borrador completo lo ve en la app (Agente IA → 📋) o con `ver_borrador`.
 7. **Correcciones**: cambiá solo lo que pide, editando el ítem o la fila existente (`id`, `reemplaza`), sin volver a leer todo.
 8. **Aplicar**: cuando el dueño diga "aplicalo", registrá ese mensaje y llamá `aplicar_al_presupuesto` con `dueño:<id>`.
+   Después, si el dueño lo pide: `cambiar_entrega` (plazo o fecha), `cambiar_impuestos` (solo si lo pidió) y
+   `generar_pdf_presupuesto` para mandarle el PDF al cliente.
    Avisale que si tiene el presupuesto abierto en la app, lo recargue.
 
 ## Requerimientos (lo que el dueño cargó en la app)
