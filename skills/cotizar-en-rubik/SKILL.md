@@ -82,6 +82,7 @@ cotas y notas dibujadas, PDF, 3D ya medido y otros archivos. No corre ninguna IA
    si el dueño la pide. No generes de más.
 6. Cuando el dueño apruebe un render (registrá su "sí", después de mostrárselo) y el ítem ya esté en el presupuesto:
    `aprobar_render {id, render, cid, pid, conv, item, confirmacion}` → pasa a ser la imagen del ítem (PDF y producción).
+   Si el dueño (o la oficina) te pasa SUS renders (Blender): `poner_imagen_item` (ítem) o `poner_imagen_proyecto` (portada).
 7. Al terminar (después de aplicar), con su OK: `asignar_requerimiento {…, cotizado: true}`.
 
 ## Ajustar una cotización que ya existe

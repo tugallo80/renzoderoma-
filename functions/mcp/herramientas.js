@@ -717,6 +717,8 @@ const HERRAMIENTAS = [
 
 // ---------- sesión 6: Requerimientos (lo que el dueño cargó en la app, sin IA) — functions/mcp/requerimientos.js
 HERRAMIENTAS.push(...require("./requerimientos")({ falla, proyecto, acotar, RUTAS }));
+// ---------- imágenes propias del dueño (renders de Blender): ítem y portada del proyecto — functions/mcp/imagenes-propias.js
+HERRAMIENTAS.push(...require("./imagenes-propias")({ falla, proyecto, acotar, RUTAS }));
 // ---------- operar los proyectos (licitaciones…): las mismas operaciones de servidor que las pantallas — functions/mcp/operaciones.js
 HERRAMIENTAS.push(...require("./operaciones")({ falla, acotar }));
 

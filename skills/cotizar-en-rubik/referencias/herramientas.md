@@ -35,6 +35,13 @@ corregí y reintentá; si falta un dato, preguntalo.
   motivo). Sin `render`, la lista de renders del requerimiento y cuál es la imagen del ítem.
 - **`aprobar_render`** `{id, render, cid, pid, conv, item, confirmacion: dueño:<id>}` → el render pasa a `item.img` del
   presupuesto (PDF y producción); la imagen anterior queda en las del ítem. La aprobación tiene que ser posterior al render.
+- **`poner_imagen_item`** `{cid, pid, conv?, item, url | datos_base64, nombre, origen: render_oficina|dueño, principal?}` →
+  pone un render o foto PROPIA del dueño (Blender, de la oficina o su PC) como imagen del ítem. Con `conv`, ítem del
+  borrador (id) y, si ya está aplicado, también del presupuesto; sin `conv`, ítem del presupuesto (n o id). Si el ítem no
+  tiene imagen, queda como principal (PDF y producción); si ya tiene, como referencia (salvo `principal: true`). Nunca
+  se borra ninguna (historial con origen). PNG/JPG/WEBP ≤ 15 MB, `url` https (firmada). No para renders de Gemini.
+- **`poner_imagen_proyecto`** `{cid, pid, url | datos_base64, nombre, origen?}` → portada del proyecto; la anterior queda
+  en el historial.
 
 ## Cotizar
 - **`listar_cotizaciones`** `{cid, pid}` → las conversaciones del Agente IA del proyecto (de la app y de Claude): título, fecha,
