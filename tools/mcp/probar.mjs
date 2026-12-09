@@ -1036,9 +1036,128 @@ prueba('envíos de Kay: enviar_por_whatsapp y enviar_por_mail con confirmación,
     } finally { delete globalThis.__rubikDepsEnvios; }
 });
 
+// ------------------------------------------------------------------ imágenes propias del dueño (Blender): poner_imagen_item / poner_imagen_proyecto
+const IMGP = require('../../functions/mcp/imagenes-propias.js');
+const SHARP = require('../../functions/node_modules/sharp');
+const imgDe = (fmt, w = 64, h = 48) => SHARP({ create: { width: w, height: h, channels: 3, background: '#3366aa' } })[fmt]().toBuffer();
+/** Red simulada: url → { status, buf, location }. Nada sale a internet. */
+function redFalsa(mapa, ips = { 'renders.example.com': '93.184.216.34', 'interno.example.com': '10.0.0.5' }) {
+    const pedidas = [];
+    IMGP.configurarRed({
+        resolver: async (h) => { if (!ips[h]) throw new Error('ENOTFOUND'); return [{ address: ips[h] }]; },
+        fetch: async (u) => {
+            pedidas.push(u);
+            const r = mapa[u] || { status: 404 };
+            const hdr = new Map(Object.entries(r.location ? { location: r.location } : { 'content-length': String(r.largo || (r.buf ? r.buf.length : 0)) }));
+            return { status: r.status || 200, ok: (r.status || 200) < 300, headers: { get: (k) => hdr.get(k) || null }, arrayBuffer: async () => r.buf, body: null };
+        },
+    });
+    return pedidas;
+}
+
+prueba('poner_imagen_item: en el presupuesto, principal si no tiene; si ya tiene, referencia; principal:true mueve la anterior; nada se borra', async () => {
+    const ent = crearEntorno();
+    const png = await imgDe('png');
+    const pedidas = redFalsa({ 'https://renders.example.com/a.png?firma=1': { buf: png } });
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const a = await ok(ent, 'poner_imagen_item', { ...P, item: 'itExistente', url: 'https://renders.example.com/a.png?firma=1', nombre: 'mesa-frontal.png', origen: 'render_oficina' });
+    assert.deepEqual(pedidas, ['https://renders.example.com/a.png?firma=1']);
+    assert.equal(a.como, 'principal'); assert.deepEqual(a.en, ['presupuesto']); assert.ok(a.respaldo);
+    let it = ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.items[1];
+    assert.match(it.img, /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/.+\/o\/presupuesto%2Fimg_item_proyDemo_.+\.jpg\?alt=media&token=/);
+    const f = ent.almacen.archivos.get(decodeURIComponent(/\/o\/([^?]+)/.exec(it.img)[1]));
+    assert.equal(f.mime, 'image/jpeg'); assert.equal(f.buf[0], 0xff);
+    assert.equal(it.img_info.origen, 'render_oficina'); assert.equal(it.img_info.nombre, 'mesa-frontal.png');
+    const primera = it.img;
+    // segunda (base64, webp): ya tiene principal → referencia
+    const b = await ok(ent, 'poner_imagen_item', { ...P, item: '1', datos_base64: (await imgDe('webp')).toString('base64'), nombre: 'detalle.webp', origen: 'dueño' });
+    assert.equal(b.como, 'referencia');
+    it = ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.items[1];
+    assert.equal(it.img, primera); assert.equal(it.cortes.length, 1);
+    // tercera como principal: la anterior pasa a cortes
+    const c = await ok(ent, 'poner_imagen_item', { ...P, item: 'itExistente', datos_base64: 'data:image/jpeg;base64,' + (await imgDe('jpeg')).toString('base64'), nombre: 'final.jpg', origen: 'dueño', principal: true });
+    assert.equal(c.como, 'principal');
+    it = ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.items[1];
+    assert.notEqual(it.img, primera); assert.ok(it.cortes.includes(primera)); assert.equal(it.cortes.length, 2);
+    assert.deepEqual(it.img_historial.map((h) => h.como), ['principal', 'referencia', 'principal']);
+    assert.deepEqual(it.img_historial.map((h) => h.origen), ['render_oficina', 'dueño', 'dueño']);
+});
+
+prueba('poner_imagen_item: valida tipo, tamaño, url https pública, firma vencida y el ítem', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo', item: 'itExistente', nombre: 'x.png', origen: 'render_oficina' };
+    redFalsa({ 'https://renders.example.com/vencida.png': { status: 403 }, 'https://renders.example.com/grande.png': { buf: Buffer.alloc(10), largo: 16 * 1024 * 1024 },
+        'https://renders.example.com/salta': { status: 302, location: 'https://interno.example.com/x.png' } });
+    const err = async (entrada, re) => { const r = await llamar(ent, 'poner_imagen_item', { ...P, ...entrada }); assert.ok(r.error, r.texto); assert.match(r.texto, re); };
+    await err({ datos_base64: Buffer.from('GIF89a-no-sirve').toString('base64') }, /PNG, JPG o WEBP/);
+    await err({ datos_base64: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString('base64') }, /no se pudo leer la imagen/);
+    await err({ datos_base64: 'A'.repeat(21 * 1024 * 1024) }, /más de 15 MB/);
+    await err({}, /url o datos_base64/);
+    await err({ url: 'http://renders.example.com/a.png' }, /https/);
+    await err({ url: 'https://169.254.169.254/x' }, /servidor público/);
+    await err({ url: 'https://metadata.google.internal/x' }, /servidor público/);
+    await err({ url: 'https://interno.example.com/x.png' }, /red interna/);
+    await err({ url: 'https://renders.example.com/salta' }, /red interna/);
+    await err({ url: 'https://renders.example.com/vencida.png' }, /HTTP 403.*firma/);
+    await err({ url: 'https://renders.example.com/grande.png' }, /más de 15 MB/);
+    await err({ origen: 'gemini', datos_base64: (await imgDe('png')).toString('base64') }, /entrada_invalida|origen/);
+    await err({ item: 'noExiste', datos_base64: (await imgDe('png')).toString('base64') }, /no hay un ítem/);
+    await err({ item: '0', datos_base64: (await imgDe('png')).toString('base64') }, /no hay un ítem/);   // el 0 es un capítulo
+    assert.equal(ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.items[1].img, undefined, 'nada cambió');
+});
+
+prueba('poner_imagen_item: en el borrador; al aplicar pasa al presupuesto y al re-aplicar no se pierde ninguna imagen', async () => {
+    const ent = crearEntorno();
+    const { item: aplicado } = await cotizacionViejaDeLaApp(ent);
+    const C = { cid: 'cliDemo', pid: 'proyDemo', conv: 'principal' };
+    // ya aplicado: va a borrador y presupuesto
+    const a = await ok(ent, 'poner_imagen_item', { ...C, item: aplicado.id, datos_base64: (await imgDe('png')).toString('base64'), nombre: 'mostrador.png', origen: 'render_oficina' });
+    assert.deepEqual(a.en.sort(), ['borrador', 'presupuesto']);
+    const pres = () => ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.items.find((x) => x.id === aplicado.id);
+    const borr = () => B2.normalizar(ent.almacen.datos.proyectos.cliDemo.proyDemo.agente.borrador).capitulos[0].items[0];
+    assert.equal(pres().img, a.img); assert.equal(borr().img, a.img);
+    // en la app cambian la imagen del presupuesto (más nueva) y se re-aplica el borrador: queda la del presupuesto, la del borrador en cortes
+    ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.items.find((x) => x.id === aplicado.id).img = 'https://app.example/nueva.jpg';
+    const conf = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'aplicalo de nuevo' });
+    await ok(ent, 'aplicar_al_presupuesto', { ...C, confirmacion: conf.origen });
+    assert.equal(pres().img, 'https://app.example/nueva.jpg'); assert.ok(pres().cortes.includes(a.img)); assert.equal(pres().img_historial.length, 1);
+    // ítem nuevo solo en el borrador: no toca el presupuesto hasta aplicar
+    const ab = await ok(ent, 'abrir_cotizacion', { cid: 'cliDemo', pid: 'proyDemo', titulo: 'Letrero' });
+    const C2 = { cid: 'cliDemo', pid: 'proyDemo', conv: ab.conv };
+    const m = await ok(ent, 'registrar_mensaje_del_dueno', { ...C2, texto: 'letrero de 2 m' });
+    const arm = await ok(ent, 'armar_borrador', { ...C2, operaciones: [{ op: 'capitulo', nombre: 'Letrero' }, { op: 'item', capitulo: 'Letrero', desc: 'Letrero', und: 'pza', caracteristicas: [{ texto: 'Letrero de 2 m', origen: m.origen }] },
+        { op: 'fila', item: 'Letrero', tipo: 'mat', d: 'MDF', clave: 'MDF_18', q: 1, origen_q: m.origen }] });
+    const idL = B2.normalizar(ent.almacen.datos.proyectos.cliDemo.proyDemo.agente.conversaciones[ab.conv].borrador).capitulos[0].items[0].id;
+    const n0 = ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.items.length;
+    const b = await ok(ent, 'poner_imagen_item', { ...C2, item: idL, datos_base64: (await imgDe('jpeg')).toString('base64'), nombre: 'letrero.jpg', origen: 'dueño' });
+    assert.deepEqual(b.en, ['borrador']); assert.equal(ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.items.length, n0);
+    assert.ok((await ok(ent, 'ver_borrador', C2)).capitulos, 'el borrador se sigue leyendo');
+    const si = await ok(ent, 'registrar_mensaje_del_dueno', { ...C2, texto: 'aplicalo' });
+    await ok(ent, 'aplicar_al_presupuesto', { ...C2, confirmacion: si.origen });
+    const nuevo = ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.items.find((x) => x.id === idL);
+    assert.equal(nuevo.img, b.img); assert.equal(nuevo.img_info.origen, 'dueño');
+    assert.match((await llamar(ent, 'poner_imagen_item', { ...C2, item: 'otro', datos_base64: (await imgDe('png')).toString('base64'), nombre: 'x', origen: 'dueño' })).texto, /no hay un ítem otro en el borrador/);
+});
+
+prueba('poner_imagen_proyecto: portada del proyecto, la anterior queda en el historial; el token de la oficina la puede usar', async () => {
+    const ent = crearEntorno();
+    redFalsa({ 'https://renders.example.com/portada.webp': { buf: await imgDe('webp', 300, 200) } });
+    const p = () => ent.almacen.datos.proyectos.cliDemo.proyDemo;
+    p().img = 'https://app.example/portada-vieja.jpg';
+    const r = await ok(ent, 'poner_imagen_proyecto', { cid: 'cliDemo', pid: 'proyDemo', url: 'https://renders.example.com/portada.webp', nombre: 'portada.webp' });
+    assert.match(p().img, /portadas%2Fproy_mcp_proyDemo_.+\.jpg\?alt=media&token=/);
+    assert.equal(p().img_info.origen, 'dueño'); assert.equal(r.px, '300×200');
+    assert.deepEqual(Object.values(p().img_historial).map((h) => h.url), ['https://app.example/portada-vieja.jpg']);
+    assert.ok((await llamar(ent, 'poner_imagen_proyecto', { cid: 'cliDemo', pid: 'noExiste', url: 'https://renders.example.com/portada.webp', nombre: 'x' })).error);
+    const SVx = require('../../functions/mcp/servicio.js');
+    const T = SVx.acotarHerramientas(H, SVx.SERVICIOS.oficina);
+    assert.ok(T.definiciones().some((d) => d.name === 'poner_imagen_item') && T.definiciones().some((d) => d.name === 'poner_imagen_proyecto'));
+});
+const B2 = require('../../functions/agente/compartido/agente-borrador.js');
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
-prueba('token de servicio (oficina): formato, secreto, 15 herramientas (sin aplicar ni asignar); todos los clientes o una lista', async () => {
+prueba('token de servicio (oficina): formato, secreto, 17 herramientas (sin aplicar ni asignar); todos los clientes o una lista', async () => {
     const SV = require('../../functions/mcp/servicio.js');
     const ent = crearEntorno();
     const STR = '-OwsVUU9wnT_iVM5jQ9S';
@@ -1063,7 +1182,7 @@ prueba('token de servicio (oficina): formato, secreto, 15 herramientas (sin apli
     const T = SV.acotarHerramientas(H, svc);
     const nombres = T.definiciones().map((d) => d.name).sort();
     assert.deepEqual(nombres, [...SV.SERVICIOS.oficina.herramientas].sort());
-    assert.equal(nombres.length, 15, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base');
+    assert.equal(nombres.length, 17, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base + 2 de imágenes propias');
     for (const n of ['aplicar_al_presupuesto', 'nueva_version', 'asignar_requerimiento', 'crear_cliente', 'cambiar_estado_proyecto']) {
         assert.ok(!nombres.includes(n), n); assert.ok((await ll(T, n, { cid: STR, pid: 'pS' })).error, n);
     }

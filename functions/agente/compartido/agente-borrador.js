@@ -612,6 +612,8 @@
                 // fuera del total: se usa el "ojo" del presupuesto (activo: false, no suma ni sale en el PDF)
                 if (it.condicion) item.activo = false;
                 if (it.measures) { item.measures = it.measures; item.measures_modo = it.measures_modo || 'volumen'; }
+                // imágenes puestas en el borrador (poner_imagen_item del conector): pasan con el ítem
+                ['img', 'img_info', 'cortes', 'img_historial'].forEach(function (k) { if (it[k] != null) item[k] = it[k]; });
                 salida.push(JSON.parse(JSON.stringify(item)));
             });
         });
@@ -624,6 +626,30 @@
      * - lo nuevo va AL FINAL.
      * Devuelve { data, agregados, actualizados }.
      */
+    /**
+     * Imágenes al re-aplicar un ítem: ninguna se pierde. La principal del presupuesto se queda (puede ser más nueva: un
+     * render aprobado o una foto puesta en la app); la del borrador, si es otra, pasa a cortes. cortes e img_historial se unen.
+     */
+    function unirImagenes(viejo, it) {
+        var urls = function (c) { return !c ? [] : Array.isArray(c) ? c.filter(Boolean) : Object.keys(c).map(function (k) { return c[k]; }).filter(Boolean); };
+        var r = { img: viejo.img || it.img, img_info: viejo.img ? (viejo.img_info || null) : it.img_info };
+        var extra = urls(it.cortes);
+        if (it.img && viejo.img && it.img !== viejo.img) extra.push(it.img);
+        var cortes = viejo.cortes || null;
+        extra.forEach(function (u) {
+            if (u === r.img || urls(cortes).indexOf(u) >= 0) return;
+            if (cortes && !Array.isArray(cortes)) { cortes = Object.assign({}, cortes); var n = 0; while (cortes['img' + n] != null) n++; cortes['img' + n] = u; }
+            else cortes = (cortes || []).concat([u]);
+        });
+        r.cortes = cortes;
+        var hist = (viejo.img_historial || []).slice(), vistos = {};
+        hist.forEach(function (h) { if (h && h.url) vistos[h.url + '|' + h.fecha] = 1; });
+        (it.img_historial || []).forEach(function (h) { if (h && h.url && !vistos[h.url + '|' + h.fecha]) hist.push(h); });
+        r.img_historial = hist.length ? hist : null;
+        Object.keys(r).forEach(function (k) { if (r[k] === undefined || (r[k] === null && k !== 'img_info')) delete r[k]; });
+        return r;
+    }
+
     function aplicarAlPresupuesto(data, items) {
         var salida = (data || []).slice(), agregados = 0, actualizados = 0;
         var porId = {};
@@ -633,7 +659,7 @@
                 var viejo = salida[porId[it.id]];
                 if (it.type === 'chapter') { salida[porId[it.id]] = Object.assign({}, viejo, { name: it.name }); return; }
                 // se conserva lo que el presupuesto le agregó al ítem (fotos, notas de licitación, etc.)
-                salida[porId[it.id]] = Object.assign({}, viejo, it);
+                salida[porId[it.id]] = Object.assign({}, viejo, it, it.type === 'item' ? unirImagenes(viejo, it) : {});
                 if (it.type === 'item' && !it.signo) delete salida[porId[it.id]].signo;   // dejó de ser crédito
                 actualizados++;
             } else {
