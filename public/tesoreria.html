@@ -2525,6 +2525,9 @@
     // EXPORTACIONES IMPOSITIVAS
     // ==========================================
 
+    // montos fiscales a 2 decimales (el SIN no acepta 12,3456)
+    const _r2 = (x) => Math.round((parseFloat(x) || 0) * 100) / 100;
+
     function exportarRCVExcel() {
         const mesBase = (document.getElementById('tax-filtro-mes')||{}).value || new Date().toISOString().substring(0,7);
         const vista = window._taxVista || 'mes';
@@ -2542,15 +2545,15 @@
                 "NUMERO FACTURA": c.nro_factura || "0",
                 "NUMERO DUI/DIM": "0",
                 "FECHA DE FACTURA/DUI/DIM": c.fecha ? c.fecha.split("-").reverse().join("/") : "",
-                "IMPORTE TOTAL COMPRA": parseFloat(c.monto || 0),
+                "IMPORTE TOTAL COMPRA": _r2(c.monto),
                 "IMPORTE ICE": 0, "IMPORTE IEHD": 0, "IPJ": 0, "TASAS": 0,
                 "OTRO NO SUJETO A CREDITO FISCAL": 0, "IMPORTES EXENTOS": 0,
                 "IMPORTE COMPRAS GRAVADAS A TASA CERO": 0,
-                "SUBTOTAL": parseFloat(c.monto || 0),
+                "SUBTOTAL": _r2(c.monto),
                 "DESCUENTOS / BONIFICACIONES / REBAJAS SUJETAS AL IVA": 0,
                 "IMPORTE GIFT CARD": 0,
-                "IMPORTE BASE CREDITO FISCAL": parseFloat(c.monto || 0),
-                "CREDITO FISCAL": parseFloat(c.monto || 0) * 0.13,
+                "IMPORTE BASE CREDITO FISCAL": _r2(c.monto),
+                "CREDITO FISCAL": _r2(_r2(c.monto) * 0.13),
                 "TIPO COMPRA": "1",
                 "CODIGO DE CONTROL": "0"
             });
@@ -2567,15 +2570,15 @@
                 "NIT/CI CLIENTE": v.nit || "0",
                 "COMPLEMENTO": "",
                 "RAZÓN SOCIAL CLIENTE": v.cliente_rs || "S/N",
-                "IMPORTE TOTAL VENTA": parseFloat(v.monto || 0),
+                "IMPORTE TOTAL VENTA": _r2(v.monto),
                 "IMPORTE ICE": 0, "IMPORTE IEHD": 0, "IPJ": 0, "TASAS": 0,
                 "OTROS NO SUJETOS AL IVA": 0, "EXPORTACIONES Y OPERACIONES EXENTAS": 0,
                 "VENTAS GRAVADAS A TASA CERO": 0,
-                "SUBTOTAL": parseFloat(v.monto || 0),
+                "SUBTOTAL": _r2(v.monto),
                 "DESCUENTOS, BONIFICACIONES Y REBAJAS OTORGADAS": 0,
                 "IMPORTE GIFT CARD": 0,
-                "IMPORTE BASE DÉBITO FISCAL": parseFloat(v.monto || 0),
-                "DÉBITO FISCAL": parseFloat(v.monto || 0) * 0.13,
+                "IMPORTE BASE DÉBITO FISCAL": _r2(v.monto),
+                "DÉBITO FISCAL": _r2(_r2(v.monto) * 0.13),
                 "ESTADO": "V",
                 "CÓDIGO DE CONTROL": "0"
             });
@@ -2612,6 +2615,36 @@
                     const blob = await res.blob();
                     return await new Promise((resolve, reject) => { const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.onerror = reject; fr.readAsDataURL(blob); });
                 } catch(e) { return null; }
+            }
+
+            // cualquier imagen (jpg, png, webp, heic que el navegador lea) → JPEG + medidas, para jsPDF
+            async function aJpeg(dataUrl) {
+                return await new Promise((resolve) => {
+                    const im = new Image();
+                    im.onload = () => {
+                        const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
+                        const cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
+                        const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(im, 0, 0, cv.width, cv.height);
+                        resolve({ data: cv.toDataURL('image/jpeg', 0.8), w: cv.width, h: cv.height });
+                    };
+                    im.onerror = () => resolve(null);
+                    im.src = dataUrl;
+                });
+            }
+            // la factura escaneada, legible: todo el ancho (o la altura que quede en una página nueva)
+            async function agregarFactura(url, y) {
+                if (!url) { doc.setFontSize(8); doc.setTextColor(200, 60, 60); doc.text('[Sin foto de la factura]', M, y); return y + 5; }
+                if (/\.pdf(\?|$)/i.test(url) || /%2Epdf|\.pdf/i.test(url.split('?')[0])) {
+                    doc.setFontSize(8); doc.setTextColor(0, 122, 255); doc.textWithLink('[Factura en PDF: tocar para abrirla]', M, y, { url }); return y + 5;
+                }
+                const b64 = await urlToBase64(url);
+                const im = b64 ? await aJpeg(b64) : null;
+                if (!im) { doc.setFontSize(8); doc.setTextColor(200, 60, 60); doc.textWithLink('[No se pudo cargar la foto: tocar para abrirla]', M, y, { url }); return y + 5; }
+                const maxW = PW - 2 * M, maxH = PH - 2 * M - 10;
+                let w = maxW, h = w * im.h / im.w;
+                if (h > maxH) { h = maxH; w = h * im.w / im.h; }
+                if (y + h > PH - 16) { doc.addPage(); y = M; }
+                doc.addImage(im.data, 'JPEG', M, y, w, h); return y + h + 4;
             }
 
             let totalVentas = 0, totalCompras = 0;
@@ -2697,15 +2730,10 @@
                         doc.text((c.proveedor || 'S/N').substring(0, 55), M, y); y += 5;
                         doc.setFont(undefined, 'normal'); doc.setTextColor(80, 80, 80);
                         doc.text('NIT: '+(c.nit||'-')+'  Fact: '+(c.nro_factura||'-')+'  Fecha: '+(c.fecha||'-')+'  Monto: '+fMoney(c.monto)+' Bs', M, y); y += 4;
-                        if (c.descripcion) { doc.text('Concepto: ' + c.descripcion.substring(0,80), M, y); y += 4; }                            if (c.comprobante.toLowerCase().includes('.pdf')) {
-                                doc.setFontSize(8); doc.setTextColor(120); doc.text('[Comprobante PDF — ver original]', M, y); y += 5;
-                            } else {
-                                y = checkY(y, 52);
-                                try {
-                                    const imgData = await urlToBase64(c.comprobante);
-                                    if (imgData) { doc.addImage(imgData, 'JPEG', M, y, 50, 40); y += 44; }
-                                } catch(e) { doc.setFontSize(8); doc.setTextColor(120); doc.text('[Error al cargar imagen]', M, y); y += 5; }
-                            }
+                        if (c.descripcion) { doc.text('Concepto: ' + c.descripcion.substring(0,80), M, y); y += 4; }
+                        // antes: sin foto (c.comprobante vacío) el PDF entero fallaba
+                        try { y = await agregarFactura(c.comprobante, y); }
+                        catch(e) { doc.setFontSize(8); doc.setTextColor(120); doc.text('[Error al cargar la factura]', M, y); y += 5; }
                         doc.setDrawColor(220); doc.setLineWidth(0.2); doc.line(M, y, PW - M, y); y += 5;
                     }
                 }
@@ -2728,6 +2756,14 @@
                         headStyles: { fillColor: [0, 122, 255] }, margin: { left: M, right: M }
                     });
                     y = doc.lastAutoTable.finalY + 8;
+                    // facturas de venta escaneadas (las que tienen archivo)
+                    for (const v of ventas.filter(v => v.archivo || v.comprobante)) {
+                        y = checkY(y, 22);
+                        doc.setFontSize(9); doc.setFont(undefined, 'bold'); doc.setTextColor(20, 20, 20);
+                        doc.text('Factura de venta ' + (v.nro_factura || '-') + ' · ' + (v.cliente_rs || v.proyecto || '').substring(0, 50), M, y); y += 5;
+                        doc.setFont(undefined, 'normal');
+                        try { y = await agregarFactura(v.archivo || v.comprobante, y); } catch(e) { y += 5; }
+                    }
                 }
             }
 

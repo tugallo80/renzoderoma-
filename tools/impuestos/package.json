@@ -1,0 +1,7 @@
+{
+  "name": "probar-impuestos",
+  "private": true,
+  "type": "module",
+  "description": "Pruebas del paquete para el contador (functions/impuestos) con datos INVENTADOS en memoria. No toca la base ni gasta IA. Necesita `npm install` en functions/.",
+  "scripts": { "test": "node probar.mjs" }
+}

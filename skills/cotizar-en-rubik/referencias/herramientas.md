@@ -118,6 +118,11 @@ corregí y reintentá; si falta un dato, preguntalo.
   (subtotal − descuento); no hay otras opciones. SOLO si el dueño lo pidió. Devuelve los totales como la app.
 - **`cambiar_entrega`** `{cid, pid, entrega}` → la casilla "Entrega" (plazo "15 días hábiles" o fecha): sale en el PDF.
   Solo lo que dijo el dueño; `""` la borra. Se lee en `ver_presupuesto` (`entrega`).
+- **`paquete_contador`** `{mes: "AAAA-MM"} | {desde, hasta}` (hasta 12 meses), `incluir?: ambos|excel|pdf` → lo que pide el
+  contador para Impuestos: **Excel** del Registro de Compras y Ventas (Resumen, Compras_SIAT, Ventas_SIAT, Detalle con enlace a
+  cada factura, Observaciones) y **PDF** con el resumen IVA/IT, los libros y todas las facturas escaneadas. Devuelve totales,
+  observaciones (sin código de autorización, NIT incompleto, sin foto, repetidas) y los enlaces. No cambia datos. Contale las
+  observaciones al dueño antes de que lo mande. Si tarda y se corta, repetí el mismo pedido.
 - **`generar_pdf_presupuesto`** `{cid, pid, modo?: normal|impuestos_por_item, version_id?}` → el PDF del cliente, igual al botón de la
   app → `{nombre, url, bytes, paginas}` (enlace https de descarga; vale hasta que se genere otro PDF del proyecto).
 
