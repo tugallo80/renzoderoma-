@@ -378,8 +378,9 @@
     async function guardarYNotificarSupervisor() {
         document.getElementById('loader-title').innerText = "Sincronizando..."; document.getElementById('global-loader').style.display = 'flex';
         let updates = {}; let itemsSelectedCount = 0;
-        Object.keys(budgetItems).forEach(idx => {
-            let it = budgetItems[idx]; if(!it || it.type === 'chapter') return;
+        const _items = window.budgetItems || {};   // los de la versión de trabajo (el let budgetItems de arriba nunca se llena)
+        Object.keys(_items).forEach(idx => {
+            let it = _items[idx]; if(!it || it.type === 'chapter') return;
             let materials = [];
             if(it.compras_requeridas) materials = Object.values(it.compras_requeridas);
             else if(it.apu && it.apu.mat) materials = Object.values(it.apu.mat).filter(m => m.d);
@@ -405,8 +406,9 @@
         doc.setFontSize(10); doc.setFont(undefined, 'normal'); doc.text(`PROYECTO: ${pName}`, 14, 28); doc.text(`FECHA: ${new Date().toLocaleDateString()}`, 14, 33);
         if (window.versionTrabajo) doc.text(`VERSIÓN: ${window.versionTrabajo.nombre}`, 120, 28);
         let tableData = []; let totalEstimado = 0;
-        Object.keys(budgetItems).forEach(idx => {
-            let it = budgetItems[idx]; if(!it || it.type === 'chapter') return;
+        const _items = window.budgetItems || {};   // los de la versión de trabajo (el let budgetItems de arriba nunca se llena)
+        Object.keys(_items).forEach(idx => {
+            let it = _items[idx]; if(!it || it.type === 'chapter') return;
             let materials = [];
             if(it.compras_requeridas) materials = Object.values(it.compras_requeridas);
             else if(it.apu && it.apu.mat) materials = Object.values(it.apu.mat).filter(m => m.d);

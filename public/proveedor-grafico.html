@@ -522,12 +522,16 @@
 
     function updateArtStatus(licId, tIdx, apuRef, mIdx, status) {
         const sol = solicitudesGlobales[licId];
-        const task = sol.tareas[tIdx];
+        const task = sol && sol.tareas ? sol.tareas[tIdx] : null;
+        if (!task) return;
         if (apuRef==='main') { const rootM = getValidObjects(task.measures); rootM[mIdx].status=status; task.measures=rootM; }
         else ['mat','sub'].forEach(type => { if (task.apu && task.apu[type]) { const al = getValidObjects(task.apu[type]); al.forEach(a => { if(a.d===apuRef){const am=getValidObjects(a.measures); am[mIdx].status=status; a.measures=am;} }); task.apu[type]=al; } });
         db.ref(`personal/${workerId}/solicitudes/${licId}/tareas`).set(sol.tareas);
         db.ref(`proyectos/${currentObraCid}/${currentObraId}/licitaciones/${licId}/tareas`).set(sol.tareas);
-        db.ref(`proyectos/${currentObraCid}/${currentObraId}/presupuesto/items/${tIdx}/print_status`).set(status==='impreso'?'terminado':'proceso');
+        // tIdx es la clave de la tarea en la licitación (ej. "m_3"), no la posición del ítem: el ítem está en originIdx
+        if (task.originIdx !== undefined && task.originIdx !== null && task.originIdx !== '') {
+            db.ref(`proyectos/${currentObraCid}/${currentObraId}/presupuesto/items/${task.originIdx}/print_status`).set(status==='impreso'?'terminado':'proceso');
+        }
     }
 
     // ── PDF OPERADOR ──
