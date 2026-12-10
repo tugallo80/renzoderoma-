@@ -43,6 +43,17 @@ module.exports = function crear({ falla, acotar }) {
         try { return await ENV.pedir(acotar(almacen, ENV.RUTAS), canal, e, { uid, via: "conector" }, dEnv()); }
         catch (err) { if (err && err.status) falla(err.message); throw err; }
     };
+    // versión de trabajo del presupuesto (la aprobada; si no, la activa), para decirla en la respuesta
+    const V = require("../agente/compartido/versiones.js");
+    async function versionDeTrabajo(almacen, cid, pid) {
+        if (!cid || !pid) return undefined;
+        const pres = await acotar(almacen, [new RegExp(`^proyectos/${String(cid).replace(/[^A-Za-z0-9_-]/g, "")}/${String(pid).replace(/[^A-Za-z0-9_-]/g, "")}/presupuesto(/|$)`)])
+            .leer(`proyectos/${cid}/${pid}/presupuesto`).catch(() => null);
+        if (!pres || !pres.versiones) return { nota: "El presupuesto no tiene versiones: se trabaja con todo el presupuesto." };
+        const t = V.enTrabajo(pres);
+        return { version_id: t.vid, nombre: t.version ? t.version.nombre : t.vid, estado: t.version ? t.version.estado : undefined,
+            nota: `Solo se licitan ítems de la versión de trabajo «${t.version ? V.etiqueta(t.version) : t.vid}» (${t.version && t.version.estado === "aprobada" ? "aprobada" : "activa, todavía sin aprobar"}). Las licitaciones de otras versiones quedan marcadas con su versión original.` };
+    }
     return [
         {
             def: {
@@ -119,7 +130,8 @@ module.exports = function crear({ falla, acotar }) {
             },
             async correr(almacen, uid, e) {
                 const { registrado_por, ...args } = e;
-                return lic(almacen, uid, "crear", args, quienDe(uid, registrado_por));
+                const r = await lic(almacen, uid, "crear", args, quienDe(uid, registrado_por));
+                return Object.assign({ version_de_trabajo: await versionDeTrabajo(almacen, e.cid, e.pid) }, r);
             },
         },
         {
@@ -165,7 +177,10 @@ module.exports = function crear({ falla, acotar }) {
                 } },
                 annotations: { readOnlyHint: true },
             },
-            async correr(almacen, uid, e) { return lic(almacen, uid, "listar", e, null); },
+            async correr(almacen, uid, e) {
+                const r = await lic(almacen, uid, "listar", e, null);
+                return e.cid && e.pid ? Object.assign({ version_de_trabajo: await versionDeTrabajo(almacen, e.cid, e.pid) }, r) : r;
+            },
         },
         {
             def: {
