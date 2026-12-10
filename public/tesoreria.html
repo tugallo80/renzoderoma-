@@ -30,7 +30,7 @@
     </script>
     <script src="/js/firecache.js?v=7"></script>
     <script src="/js/auth-guard.js?v=4"></script>
-    <script src="/js/compras-api.js?v=2"></script>
+    <script src="/js/compras-api.js?v=3"></script>
     <script src="/js/operaciones-api.js?v=4"></script>
     <script src="/js/pdf-rendicion.js?v=2"></script>
     <script src="/js/pdf-contratista.js?v=2"></script>
@@ -2591,7 +2591,32 @@
         XLSX.writeFile(wb, `RCV_Rubik_${periodo.replace(/[^a-zA-Z0-9]/g,'_')}.xlsx`);
     }
 
+    // "PDF + Fotos": lo arma el SERVIDOR (el mismo paquete que el conector y Kay): índice de todas las facturas, libros y
+    // cada factura; las que se subieron en PDF van con sus páginas originales. Si el servidor no responde, el PDF local.
     async function exportarAuditoriaPDF() {
+        const btn = document.querySelector('button[onclick="exportarAuditoriaPDF()"]');
+        if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ph-bold ph-spinner"></i> Armando PDF con facturas...'; }
+        // la pestaña se abre YA (con el clic), si no el navegador la bloquea cuando llega el enlace
+        const win = window.open('', '_blank');
+        if (win) win.document.write('<p style="font:16px sans-serif;padding:24px">Armando el PDF con todas las facturas… puede tardar un minuto.</p>');
+        try {
+            const mesBase = (document.getElementById('tax-filtro-mes')||{}).value || new Date().toISOString().substring(0,7);
+            const ms = _getMesesDelPeriodo(mesBase, window._taxVista || 'mes').slice().sort();
+            const r = await RubikCompras.paqueteContador(ms[0], ms[ms.length - 1], 'pdf');
+            if (r.aviso) { if (win) win.close(); alert(r.aviso); return; }
+            if (!r.pdf || !r.pdf.url) throw new Error('el servidor no devolvió el PDF');
+            if (win) win.location.href = r.pdf.url; else window.location.href = r.pdf.url;
+            const malas = (r.observaciones || []).filter(o => /no se pudo incluir/i.test(o.problema));
+            if (malas.length) alert('Listo. ' + malas.length + ' factura(s) no se pudieron incluir (están en "Para revisar" del PDF):\n\n' + malas.map(o => '· ' + o.problema).join('\n'));
+            return;
+        } catch(e) {
+            console.warn('PDF del servidor', e);
+            if (win) win.close();
+            if (!confirm('No pude armar el PDF en el servidor (' + e.message + ').\n\n¿Lo armo acá? Las facturas en PDF van solo como enlace.')) return;
+        } finally { if (btn) { btn.disabled = false; btn.innerHTML = '<i class=\"ph-bold ph-file-pdf\"></i> PDF + Fotos'; } }
+        return exportarAuditoriaPDFLocal();
+    }
+    async function exportarAuditoriaPDFLocal() {
         const btn = document.querySelector('button[onclick="exportarAuditoriaPDF()"]');
         if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ph-bold ph-spinner"></i> Generando PDF...'; }
         try {

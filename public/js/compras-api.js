@@ -56,5 +56,7 @@
         balanceMensual: (mes) => llamar({ accion: 'balance_mensual', mes }),
         funcionamiento: (mes, meses) => llamar({ accion: 'funcionamiento', mes, meses }),   // gastos del taller (sin proyecto)
         balanceProyecto: (cid, pid) => llamar({ accion: 'balance_proyecto', cid, pid }),
+        // el paquete del contador armado en el servidor (Excel SIAT y PDF con TODAS las facturas, las PDF con sus páginas originales)
+        paqueteContador: (desde, hasta, incluir) => llamar({ accion: 'paquete_contador', desde, hasta, incluir: incluir || 'ambos' }),
     };
 })(window);

@@ -426,6 +426,10 @@ async function paquete(almacen, b, deps = depsReales()) {
         else { const nombre = `${base}.xlsx`; salida.excel = { nombre, url: await sub(nombre, await excel(etiqueta, d, res), XLSX_MIME) }; nuevo.excel = salida.excel; }
     }
     if (d.observaciones.length) salida.observaciones = d.observaciones;
+    // para diagnosticar desde los logs (sin datos de proveedores): qué tipo de adjunto tuvo cada factura
+    console.log(JSON.stringify({ impuestos: clave, incluir, reutilizado: !Object.keys(nuevo).length, compras: d.compras.length, ventas: d.ventas.length,
+        compras_con_adjunto: d.compras.filter((c) => c.foto).length, compras_adjunto_pdf: d.compras.filter((c) => c.foto && /\.pdf(\?|$)/i.test(decodeURIComponent(c.foto))).length,
+        pdf: salida.pdf ? { paginas: salida.pdf.paginas, originales: salida.pdf.facturas_pdf_originales, con_adjunto: salida.pdf.facturas_escaneadas, no_incluidas: salida.pdf.facturas_no_incluidas || 0 } : null }));
     if (Object.keys(nuevo).length) {
         const guardar = Object.assign({}, previo.huella === huella ? previo : {}, nuevo, { huella, fecha: almacen.ahora() });
         await almacen.escribir(`documentos_impuestos/${clave}`, JSON.parse(JSON.stringify(guardar)));
