@@ -1257,6 +1257,36 @@ prueba('generar_pdf_presupuesto: mismo generador que la app, con la entrega en c
     ['cambiar_impuestos', 'cambiar_entrega', 'generar_pdf_presupuesto'].forEach((n) => assert.ok(nombres.includes(n), n));
 });
 
+prueba('generar_pdf_presupuesto con version: la V2 no activa, sin activarla ni tocar totales; nombre con acentos; errores claros', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const pr = () => ent.almacen.datos.proyectos.cliDemo.proyDemo;
+    pr().nombre = 'LETRERO CHIVAS REGAL';
+    pr().presupuesto = { items: [
+        { type: 'item', id: 'a', desc: 'Letrero simple', und: 'pza', cant: 1, pu: 1000, version_id: 'v1' },
+        { type: 'item', id: 'b', desc: 'Letrero corpóreo con cantos dorados', und: 'pza', cant: 1, pu: 2500, version_id: 'v2' },
+    ], versiones: { v1: { nombre: 'V1 – Original', estado: 'activa' }, v2: { nombre: 'Versión 2 Letrero corpóreo + cantos dorados', estado: 'borrador' } } };
+    pr().presupuesto_total = 1000;
+    const antes = JSON.stringify(pr().presupuesto);
+    for (const version of ['v2', '2', 'V2']) {
+        const r = await ok(ent, 'generar_pdf_presupuesto', { ...P, version });
+        assert.match(r.nombre, /Versión 2/, 'el nombre para el cliente conserva los acentos');
+        assert.match(r.url, /documentos%2FcliDemo%2FproyDemo%2FLETRERO_CHIVAS_REGAL_-_Cliente_Demo_-_Version_2_Letrero_corporeo_cantos_dorados\.pdf\?alt=media&token=/);
+        const f = [...ent.almacen.archivos.keys()].find((k) => /Version_2/.test(k));
+        const txt = ent.almacen.archivos.get(f).buf.toString('latin1');
+        assert.ok(txt.includes('cantos dorados') && !txt.includes('Letrero simple'), 'sale SOLO la V2');
+    }
+    assert.equal(JSON.stringify(pr().presupuesto), antes, 'no activa la V2'); assert.equal(pr().presupuesto_total, 1000, 'no toca el total');
+    const sinV = await ok(ent, 'generar_pdf_presupuesto', P);
+    assert.match(sinV.nombre, /V1/); assert.equal(sinV.version, 'V1 – Original');
+    assert.match((await llamar(ent, 'generar_pdf_presupuesto', { ...P, version: 'v9' })).texto, /no existe la versión "v9".*v2 \(Versión 2/);
+    // si Storage falla, el motivo dice qué archivo y por qué
+    const sube = ent.almacen.subirArchivo;
+    ent.almacen.subirArchivo = async () => { throw new Error('sin permiso'); };
+    assert.match((await llamar(ent, 'generar_pdf_presupuesto', { ...P, version: '2' })).texto, /PDF "LETRERO CHIVAS REGAL - Cliente Demo - Versión 2.*no se pudo guardar en Storage \(documentos\/cliDemo\/proyDemo\/LETRERO_CHIVAS.*\): sin permiso/);
+    ent.almacen.subirArchivo = sube;
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
 prueba('token de servicio (oficina): formato, secreto, 28 herramientas (sin asignar ni borrar de la base); todos los clientes o una lista', async () => {
