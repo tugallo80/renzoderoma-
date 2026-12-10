@@ -1019,6 +1019,11 @@ prueba('crear_licitacion y cambiar_estado_proyecto por el conector (proveedor bu
     assert.equal(b.trabajadores[0].worker_id, 'wDate');
     assert.ok((await llamar(ent, 'crear_licitacion', { cid: 'cliDemo', pid: 'proyDemo', worker_id: 'wDate', alcance: [{ descripcion: 'Vinil', monto: 120 }], idempotencia: 'wamid.c1' })).error, 'sin registrado_por no');
     const c = await ok(ent, 'crear_licitacion', { cid: 'cliDemo', pid: 'proyDemo', worker_id: 'wDate', tipo: 'grafico', alcance: [{ descripcion: 'Vinil', monto: 120 }], idempotencia: 'wamid.c1', registrado_por: RP });
+    assert.match(c.version_de_trabajo.nota, /no tiene versiones/, 'dice con qué versión trabaja');
+    ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.versiones = { v1: { nombre: 'V1 – Original', estado: 'aprobada' } };
+    const lv = await ok(ent, 'listar_licitaciones', { cid: 'cliDemo', pid: 'proyDemo' });
+    assert.equal(lv.version_de_trabajo.version_id, 'v1'); assert.match(lv.version_de_trabajo.nota, /aprobada/);
+    delete ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.versiones;
     assert.equal(D.proyectos.cliDemo.proyDemo.licitaciones[c.lid].precio_propuesto, 120);
     assert.ok(D.personal.wDate.solicitudes[c.lid]);
     const alta = await ok(ent, 'registrar_trabajador', { nombre: 'Juan Grafico', tipo: 'graficos', telefono: '59170000000', idempotencia: 'wamid.t1', registrado_por: RP });
