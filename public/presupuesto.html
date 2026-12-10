@@ -11,7 +11,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
-    <script src="/js/pdf-cotizacion.js?v=3"></script>
+    <script src="/js/pdf-cotizacion.js?v=4"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <!-- pdf.js: renderiza páginas del PDF importado a imagen, para adjuntarle
          a cada ítem extraído la captura de su propia página (ver
@@ -45,12 +45,13 @@
     <script src="/js/registrar-sw-hub.js?v=1"></script>
     <script src="/js/compartidos-3d.js?v=1"></script>
     <script src="/js/apu-utils.js?v=3"></script>
+    <script src="/js/versiones.js?v=1"></script>
     <script src="/js/lector-3d.js?v=2"></script>
     <script src="/js/importar-3d.js?v=3" defer></script>
     <script src="/js/agente-nucleo.js?v=4"></script>
-    <script src="/js/agente-borrador.js?v=11"></script>
+    <script src="/js/agente-borrador.js?v=12"></script>
     <script src="/js/agente-anotador.js?v=3" defer></script>
-    <script src="/js/agente-chat.js?v=15" defer></script>
+    <script src="/js/agente-chat.js?v=16" defer></script>
     <script src="/js/viewmode.js?v=1"></script>
 
     <style>
@@ -90,6 +91,21 @@
         .item.credito { border-left: 6px solid var(--green); background: linear-gradient(rgba(52,199,89,0.12), rgba(52,199,89,0.12)), var(--card); }
         .tag-credito { display: none; font-size: 10px; font-weight: 800; border-radius: 6px; padding: 2px 6px; color: #fff; background: var(--green); white-space: nowrap; }
         .item.credito .tag-credito { display: inline-block; }
+        /* Versiones del presupuesto */
+        .ver-bar { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 8px; margin-bottom: 10px; }
+        .ver-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+        .ver-chip { display: flex; align-items: center; gap: 6px; border: 2px solid var(--border); border-radius: 10px; padding: 6px 10px; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+        .ver-chip.sel { border-color: var(--vc); background: color-mix(in srgb, var(--vc) 10%, transparent); }
+        .ver-radio { font-size: 20px; color: var(--vc); }
+        .ver-nom { font-weight: 800; font-size: 12px; }
+        .ver-sub { font-size: 10px; color: var(--gray); font-weight: 700; }
+        .ver-acc { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+        .ver-btn { background: var(--card); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 6px 10px; font-size: 11px; font-weight: 800; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+        .ver-aviso { margin-top: 6px; font-size: 11px; color: var(--orange); font-weight: 700; }
+        .ver-tab { border-collapse: collapse; width: 100%; font-size: 12px; }
+        .ver-tab th, .ver-tab td { border-bottom: 1px solid var(--border); padding: 6px 8px; text-align: right; white-space: nowrap; }
+        .ver-tab th:first-child, .ver-tab td:first-child { text-align: left; white-space: normal; }
+        .ver-tab tfoot td { font-weight: 900; }
         .item-handle { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); color: var(--gray); cursor: grab; font-size: 18px; }
         .item-content { margin-left: 20px; }
         .grid-desc { display: flex; gap: 5px; margin-bottom: 8px; position: relative; }
@@ -269,6 +285,7 @@
             <div class="row"><span>IVA 13%:</span> <span id="t-iva">0,00</span></div>
             <div class="row"><span>IT 3%:</span> <span id="t-it">0,00</span></div>
             <div class="big-total" id="t-total">0,00 Bs</div>
+            <div id="t-ver-lbl" style="font-size:11px;font-weight:800;color:var(--orange);"></div>
         </div>
     </div>
     <input type="hidden" id="t-desc-val" value="0">
@@ -298,6 +315,13 @@
     <div id="copy-sel-bar" style="display:none;background:var(--green);color:white;padding:10px 14px;border-radius:12px;margin-bottom:10px;align-items:center;justify-content:space-between;gap:10px;">
         <span id="copy-count-lbl" style="font-size:13px;font-weight:800;">0 ítems seleccionados</span>
         <button id="btn-ejecutar-copia" onclick="abrirModalCopiar()" disabled style="background:white;color:var(--green);border:none;padding:7px 14px;border-radius:8px;font-weight:900;font-size:12px;cursor:pointer;opacity:0.5;">Copiar a proyecto →</button>
+    </div>
+    <div id="ver-bar" class="ver-bar"></div>
+    <div id="mod-ver-comp" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9000;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)this.style.display='none'">
+        <div style="background:var(--card);border-radius:14px;padding:14px;max-width:900px;width:100%;max-height:85vh;overflow:auto;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><b>Versiones lado a lado (totales por capítulo)</b><i class="ph-bold ph-x" style="cursor:pointer;font-size:20px;" onclick="document.getElementById('mod-ver-comp').style.display='none'"></i></div>
+            <div id="ver-comp-body"></div>
+        </div>
     </div>
     <div id="budget-list"></div>
     <div style="height:120px;"></div>
@@ -576,6 +600,7 @@
     if(!pid || !cid) { alert("Error de sesión: Cliente o Proyecto no identificado."); window.location.href="index.html"; }
     
     let data = []; let activeMod = null; let targetIdx = null; let sortableInstance;
+    let versiones = {}; let vistaVersion = null; let _verArchivadas = false;   // versiones del presupuesto (ver renderVersionBar)
     let _copyMode = false; let _copySelected = new Set();
     let dbMats = {}; let dbItems = {}; let dbMo = {}; let dbOtros = {};
     let saveTimeout;
@@ -609,6 +634,8 @@
 
     function _aplicarDatos(d) {
         data = d.items || [];
+        versiones = d.versiones || {};
+        if (!vistaVersion) { try { vistaVersion = localStorage.getItem(`rubik_pres_vista_${cid}_${pid}`) || null; } catch (e) {} }
         data.forEach(item => {
             if (item && item.apu) {
                 const norm = ApuUtils.normalizeApu(item.apu, item);
@@ -730,6 +757,7 @@
         if(d) {
             _guardarPresCache(d);
             _aplicarDatos(d);
+            if (d.items && !d.versiones) _migrarVersiones();   // presupuesto viejo: pasa a tener su V1 (no cambia nada de lo que hay)
 
             if(urlParams.get('retApu')) {
                 let apuI = parseInt(urlParams.get('retApu'));
@@ -866,7 +894,9 @@
     function updateChapterTotalsUI() {
         let currentChap = -1;
         let tempTotals = {};
+        const _v = Versiones.vids(data), _vv = _vista();
         data.forEach((it, idx) => {
+            if (_v[idx] !== _vv) return;
             if(it.type === 'chapter') { currentChap = idx; tempTotals[currentChap] = 0; }
             else if (currentChap >= 0 && it.activo !== false) { tempTotals[currentChap] += (stripZeros(it.cant) * stripZeros(it.pu)); }   // sin los apagados, como en render()
         });
@@ -881,8 +911,11 @@
         let subtotal = 0; let chapTotals = {}; let currentChapIdx = -1;
         let htmlBuffer = ""; 
 
+        if (_sellarVersiones()) saveDB();
+        const _vids = Versiones.vids(data), _vistaR = _vista();
         const chapItems = {}, chapOn = {};   // cuántos ítems tiene cada capítulo y cuántos están prendidos
         data.forEach((item, i) => {
+            if (_vids[i] !== _vistaR) return;   // otra versión
             if (item.type === 'chapter') { currentChapIdx = i; chapTotals[currentChapIdx] = 0; chapItems[i] = 0; chapOn[i] = 0; }
             else if (currentChapIdx >= 0) {
                 chapItems[currentChapIdx]++;
@@ -890,9 +923,11 @@
             }
         });
 
-        const hasChapters = data.some(it => it.type === 'chapter');
+        const hasChapters = data.some((it, k) => it.type === 'chapter' && Versiones.vids(data)[k] === _vista());
         let isCollapsed = false;
         data.forEach((item, i) => {
+            // filas de otra versión: quedan en el DOM, ocultas, para que Sortable use los mismos índices que data
+            if (_vids[i] !== _vistaR) { htmlBuffer += `<div class="${item.type === 'chapter' ? 'chapter' : 'item'} otra-version" data-id="${i}" style="display:none"></div>`; return; }
             if(item.type === 'chapter') {
                 isCollapsed = item.collapsed || false;
                 htmlBuffer += `<div class="chapter" data-id="${i}"><i class="ph-bold ph-dots-six-vertical chap-handle"></i><i class="ph-bold ${isCollapsed ? 'ph-caret-right' : 'ph-caret-down'} chap-toggle" onclick="toggleChapter(${i})"></i><input id="chap-${i}" class="chap-inp" value="${item.name || ''}" onchange="upd(${i}, 'name', this.value)"><div class="chap-total" id="chap-tot-${i}" style="${chapItems[i] && !chapOn[i] ? 'text-decoration:line-through; color:var(--gray);' : ''}">${fMoney(chapTotals[i])} Bs</div>${chapItems[i] ? `<i class="ph-bold ${chapOn[i] ? 'ph-eye' : 'ph-eye-slash'}" style="color:${!chapOn[i] ? 'var(--gray)' : chapOn[i] < chapItems[i] ? 'var(--orange)' : 'var(--blue)'}; cursor:pointer; font-size:18px;" onclick="toggleCapitulo(${i})" title="${!chapOn[i] ? 'Prender todos los ítems del capítulo' : 'Apagar todos los ítems del capítulo'}${chapOn[i] && chapOn[i] < chapItems[i] ? ' (' + chapOn[i] + ' de ' + chapItems[i] + ' prendidos)' : ''}"></i>` : ''}<i class="ph-bold ph-trash" style="color:var(--red); cursor:pointer;" onclick="del(${i})"></i></div>`;
@@ -930,6 +965,7 @@
         
         list.innerHTML = htmlBuffer; 
         calcGlobal(subtotal);
+        renderVersionBar();
         if(sortableInstance) sortableInstance.destroy();
         sortableInstance = Sortable.create(list, { handle: '.chap-handle, .item-handle', filter: 'textarea, input, select', preventOnFilter: false, animation: 150, onEnd: evt => {
             const movedItem = data[evt.oldIndex];
@@ -939,6 +975,15 @@
             } else {
                 const it = data.splice(evt.oldIndex, 1)[0];
                 data.splice(evt.newIndex, 0, it);
+                // un ítem no puede caer en un capítulo de otra versión (quedaría escondido): se deshace
+                if (_hayVersiones()) {
+                    let cap = null; for (let j = evt.newIndex - 1; j >= 0; j--) if (data[j] && data[j].type === 'chapter') { cap = data[j]; break; }
+                    if (cap && (cap.version_id || 'v1') !== (it.version_id || 'v1')) {
+                        data.splice(evt.newIndex, 1); data.splice(evt.oldIndex, 0, it);
+                        alert('Ese lugar es de otra versión: mové el ítem dentro de los capítulos de esta versión (o con "Mover").');
+                        render(); return;
+                    }
+                }
             }
             saveDB(true); render();
         }});
@@ -983,7 +1028,8 @@
     let _chapPickSrcIdx = null; // null = agregar nuevo ítem, number = mover ítem existente
 
     function _openChapPick(title, onSelect) {
-        const chapters = data.reduce((acc, it, i) => { if (it.type === 'chapter') acc.push({i, name: it.name}); return acc; }, []);
+        const _v = Versiones.vids(data), _vv = _vista();
+        const chapters = data.reduce((acc, it, i) => { if (it.type === 'chapter' && _v[i] === _vv) acc.push({i, name: it.name}); return acc; }, []);
         document.getElementById('chap-pick-title').textContent = title;
         const listEl = document.getElementById('chap-pick-list');
         listEl.innerHTML = chapters.map(ch =>
@@ -998,6 +1044,7 @@
         if (_chapPickSrcIdx === null) {
             // Agregar nuevo ítem
             const newItem = {type:'item', desc:'', und:'glb', cant:1, pu:0, feat:'', apu:{mat:[], mo:[], eq:[], sub:[]}};
+            if (_hayVersiones()) newItem.version_id = _vista();
             _insertAtChap(chapIdx, newItem);
             saveDB(); render();
         } else {
@@ -1023,9 +1070,10 @@
     }
 
     function addItem() {
-        const chapters = data.reduce((acc, it, i) => { if (it.type === 'chapter') acc.push({i, name: it.name}); return acc; }, []);
+        const _v = Versiones.vids(data), _vv = _vista();
+        const chapters = data.reduce((acc, it, i) => { if (it.type === 'chapter' && _v[i] === _vv) acc.push({i, name: it.name}); return acc; }, []);
         if (!chapters.length) {
-            data.push({type:'item', desc:'', und:'glb', cant:1, pu:0, feat:'', apu:{mat:[], mo:[], eq:[], sub:[]}});
+            data.push(Object.assign({type:'item', desc:'', und:'glb', cant:1, pu:0, feat:'', apu:{mat:[], mo:[], eq:[], sub:[]}}, _hayVersiones() ? { version_id: _vv } : {}));
             saveDB(); render(); return;
         }
         _chapPickSrcIdx = null;
@@ -1038,9 +1086,174 @@
         _openChapPick(`📦 Mover "${desc}" a...`);
     }
 
-    function addChapter() { data.push({type:'chapter', name:'CAPÍTULO', collapsed: false}); saveDB(); render(); }
+    function addChapter() { data.push(Object.assign({type:'chapter', name:'CAPÍTULO', collapsed: false}, _hayVersiones() ? { version_id: _vista() } : {})); saveDB(); render(); }
     function del(i) { if(confirm("¿Borrar?")) { clearTimeout(saveTimeout); data.splice(i,1); saveDB(true); render(); } }
     function dup(i) { const c = JSON.parse(JSON.stringify(data[i])); if (c.id) c.id = db.ref().push().key; data.splice(i+1, 0, c); saveDB(true); render(); }
+
+    // ══ VERSIONES DEL PRESUPUESTO (public/js/versiones.js; servidor: functions/proyectos/versiones.js) ══════════════
+    // Cada capítulo e ítem lleva version_id; NO se mueven filas (licitaciones y producción apuntan por posición). La
+    // pantalla muestra UNA versión a la vez (vistaVersion); las otras quedan en el DOM ocultas para que Sortable siga
+    // con los mismos índices. Suma al total del proyecto la versión de trabajo (aprobada, si no la activa). Duplicar,
+    // activar, aprobar, renombrar y archivar los hace el servidor (/api/proyectos, accion "versiones") con respaldo.
+    function _hayVersiones() { return !!versiones && Object.keys(versiones).length > 0; }
+    function _vidTrabajo() { return Versiones.deTrabajo(versiones, data); }
+    function _listaVersiones() { return Versiones.lista(versiones, data); }
+    function _vista() {
+        const vs = _listaVersiones();
+        if (!vistaVersion || !vs.some(v => v.id === vistaVersion)) vistaVersion = _vidTrabajo();
+        return vistaVersion;
+    }
+    function _enVista(n) { return Versiones.vids(data)[n] === _vista(); }
+    /** Pone version_id a lo nuevo que llegó sin versión (capítulo → la que se está viendo; ítem → la de su capítulo). */
+    function _sellarVersiones() {
+        if (!_hayVersiones() || _baseItems === null) return false;   // solo con lo leído del servidor (no desde la caché)
+        let cambio = false, capVid = null; const vista = _vista();
+        data.forEach(x => {
+            if (!x) return;
+            if (x.type === 'chapter') { if (!x.version_id) { x.version_id = vista; cambio = true; } capVid = x.version_id; return; }
+            if (!x.version_id) { x.version_id = capVid || vista; cambio = true; }
+        });
+        return cambio;
+    }
+    function _guardarVista() { try { localStorage.setItem(`rubik_pres_vista_${cid}_${pid}`, vistaVersion || ''); } catch (e) {} }
+    function _escV(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+    function renderVersionBar() {
+        const bar = document.getElementById('ver-bar');
+        if (!bar || typeof Versiones === 'undefined') return;
+        const vs = _listaVersiones(), vista = _vista(), trabajo = _vidTrabajo();
+        const archivadas = vs.filter(v => v.estado === 'archivada');
+        const visibles = vs.filter(v => v.estado !== 'archivada' || _verArchivadas || v.id === vista);
+        const chip = (v) => {
+            const tot = Versiones.total(data, v.id), sel = v.id === vista;
+            const suma = v.estado === 'activa' || v.estado === 'aprobada';
+            const color = v.estado === 'aprobada' ? 'var(--green)' : v.estado === 'activa' ? 'var(--blue)' : v.estado === 'archivada' ? 'var(--gray)' : 'var(--orange)';
+            return `<div class="ver-chip${sel ? ' sel' : ''}" style="--vc:${color}" onclick="verVersion('${v.id}')" title="Ver ${_escV(v.nombre)}">
+                <i class="ph-bold ${suma ? 'ph-radio-button' : 'ph-circle'} ver-radio" onclick="event.stopPropagation(); activarVersion('${v.id}')" title="${suma ? 'Es la versión que suma al total' : 'Activar: que esta sume al total'}"></i>
+                <div><div class="ver-nom">${_escV(v.nombre)}</div><div class="ver-sub">${Versiones.NOMBRE_ESTADO[v.estado]}${v.estado === 'aprobada' ? ' ✔' : ''} · ${fMoneyS(tot)} Bs</div></div></div>`;
+        };
+        const v = Versiones.buscar(versiones, vista, data) || {};
+        const esTrabajo = vista === trabajo;
+        const vT = Versiones.buscar(versiones, trabajo, data);
+        bar.innerHTML = `<div class="ver-chips">${visibles.map(chip).join('')}</div>
+            <div class="ver-acc">
+                ${v.estado !== 'aprobada' ? `<button class="ver-btn" style="color:var(--green);border-color:var(--green);" onclick="aprobarVersion('${vista}')"><i class="ph-bold ph-seal-check"></i> Aprobar versión</button>` : ''}
+                <button class="ver-btn" onclick="duplicarVersion('${vista}')"><i class="ph-bold ph-copy-simple"></i> Duplicar versión</button>
+                <button class="ver-btn" onclick="renombrarVersion('${vista}')"><i class="ph-bold ph-pencil-simple"></i> Renombrar</button>
+                ${v.estado === 'archivada' ? `<button class="ver-btn" onclick="opVersion('desarchivar','${vista}')"><i class="ph-bold ph-archive-box"></i> Desarchivar</button>`
+                    : (v.estado === 'borrador' ? `<button class="ver-btn" onclick="archivarVersion('${vista}')"><i class="ph-bold ph-archive-box"></i> Archivar</button>` : '')}
+                <button class="ver-btn" onclick="compararVersiones()"><i class="ph-bold ph-columns"></i> Ver todas</button>
+                ${archivadas.length ? `<button class="ver-btn" onclick="_verArchivadas=!_verArchivadas; renderVersionBar()">${_verArchivadas ? 'Ocultar' : 'Ver'} archivadas (${archivadas.length})</button>` : ''}
+            </div>
+            ${!esTrabajo ? `<div class="ver-aviso">Estás viendo <b>${_escV(v.nombre)}</b> (${(Versiones.NOMBRE_ESTADO[v.estado] || '').toLowerCase()}): no suma al total del proyecto. La versión de trabajo es <b>${_escV(vT ? Versiones.etiqueta(vT) : trabajo)}</b>.</div>` : ''}`;
+    }
+
+    function verVersion(vid) { vistaVersion = vid; _guardarVista(); render(); }
+
+    async function _apiVersiones(op, extra) {
+        const user = firebase.auth().currentUser;
+        if (!user) throw new Error('No hay sesión.');
+        const token = await user.getIdToken();
+        const idem = 'ver-' + op + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+        const resp = await fetch('/api/proyectos', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+            body: JSON.stringify(Object.assign({ accion: 'versiones', cid, pid, op, idempotencia: idem }, extra || {})) });
+        let r = {}; try { r = await resp.json(); } catch (e) {}
+        if (resp.status === 409 && r.requiere_confirmacion) return r;
+        if (!resp.ok) throw new Error(r.error || ('Error ' + resp.status));
+        return r;
+    }
+    /** Guarda lo pendiente, corre la operación en el servidor y vuelve a leer el presupuesto. */
+    async function _operarVersion(op, extra, msg) {
+        const loader = document.getElementById('global-loader');
+        try {
+            await saveDB(true);
+            if (msg) { document.getElementById('loader-title').innerText = msg; loader.style.display = 'flex'; }
+            const r = await _apiVersiones(op, extra);
+            if (!r.requiere_confirmacion) await _recargarPresupuesto();
+            return r;
+        } finally { if (msg) loader.style.display = 'none'; }
+    }
+    async function _recargarPresupuesto() {
+        const d = (await db.ref('proyectos/' + cid + '/' + pid + '/presupuesto').once('value')).val() || {};
+        _baseItems = _comoLista(d.items);
+        _guardarPresCache(d);
+        _aplicarDatos(d);
+    }
+    async function _migrarVersiones() {
+        try { await _operarVersion('migrar'); } catch (e) { console.warn('[versiones] no se pudo crear la V1', e); }
+    }
+
+    async function duplicarVersion(desde) {
+        const vO = Versiones.buscar(versiones, desde, data) || { nombre: desde };
+        const n = Versiones.nuevoId(versiones).toUpperCase();
+        const nombre = prompt(`Duplicar "${vO.nombre}": copia capítulos, ítems, APU, características e imágenes en una versión nueva (borrador, no suma hasta activarla).\n\nNombre de la versión nueva:`, `${n} – `);
+        if (!nombre || !nombre.trim()) return;
+        try {
+            const r = await _operarVersion('duplicar', { desde, nombre: nombre.trim() }, 'Duplicando versión...');
+            vistaVersion = r.version_id; _guardarVista(); render();
+        } catch (e) { alert('No se pudo duplicar: ' + e.message); }
+    }
+    async function renombrarVersion(vid) {
+        const v = Versiones.buscar(versiones, vid, data); if (!v) return;
+        const nombre = prompt('Nombre de la versión:', v.nombre);
+        if (nombre == null) return;
+        const nota = prompt('Nota (opcional, ej. "lo que pidió el cliente"):', v.nota || '');
+        try { await _operarVersion('renombrar', { version_id: vid, nombre: nombre.trim() || v.nombre, nota: nota == null ? undefined : nota }, 'Guardando...'); }
+        catch (e) { alert('No se pudo renombrar: ' + e.message); }
+    }
+    async function archivarVersion(vid) {
+        const v = Versiones.buscar(versiones, vid, data); if (!v) return;
+        if (!confirm(`¿Archivar "${v.nombre}"? Se oculta (no se borra) y la podés volver a ver con "Ver archivadas".`)) return;
+        try { await _operarVersion('archivar', { version_id: vid }, 'Archivando...'); vistaVersion = _vidTrabajo(); _guardarVista(); render(); }
+        catch (e) { alert('No se pudo archivar: ' + e.message); }
+    }
+    async function opVersion(op, vid) {
+        try { await _operarVersion(op, { version_id: vid }, 'Guardando...'); } catch (e) { alert('No se pudo: ' + e.message); }
+    }
+    async function activarVersion(vid) {
+        const v = Versiones.buscar(versiones, vid, data); if (!v || v.estado === 'activa' || v.estado === 'aprobada') return verVersion(vid);
+        const ap = Versiones.aprobada(versiones);
+        if (ap) { alert('Ya hay una versión aprobada (' + (Versiones.buscar(versiones, ap, data) || {}).nombre + '). Para que otra sea la de trabajo, aprobala con "Aprobar versión".'); return verVersion(vid); }
+        if (!confirm(`¿Activar "${v.nombre}"? Pasa a ser la que suma al total y la que sale en el PDF. Las demás quedan guardadas y apagadas.`)) return;
+        try { if (await _cambiarDeTrabajo('activar', vid, v)) { vistaVersion = vid; _guardarVista(); render(); } }
+        catch (e) { alert('No se pudo activar: ' + e.message); }
+    }
+    /** Activar/aprobar en el servidor; si hay licitaciones, compras, cronograma o producción sobre la versión de trabajo
+     *  actual, muestra la lista y pide OK (nada se borra ni se reasigna: queda marcado con su versión original). */
+    async function _cambiarDeTrabajo(op, vid, v) {
+        const msg = op === 'aprobar' ? 'Aprobando versión...' : 'Activando versión...';
+        let r = await _operarVersion(op, { version_id: vid }, msg);
+        if (r.requiere_confirmacion) {
+            const lista = (r.ataduras || []).slice(0, 25).map(a => `• ${a.tipo}: ${a.nombre}`).join('\n');
+            const vV = Versiones.buscar(versiones, r.version_anterior, data);
+            if (!confirm(`Ya hay cosas hechas sobre "${vV ? vV.nombre : r.version_anterior}":\n\n${lista}${r.ataduras.length > 25 ? '\n…y ' + (r.ataduras.length - 25) + ' más' : ''}\n\nSi ${op === 'aprobar' ? 'aprobás' : 'activás'} "${v.nombre}", eso NO se borra ni se reasigna: queda marcado con su versión original. ¿Seguir?`)) return false;
+            r = await _operarVersion(op, { version_id: vid, confirmado: true }, msg);
+        }
+        return true;
+    }
+    async function aprobarVersion(vid) {
+        const v = Versiones.buscar(versiones, vid, data); if (!v) return;
+        if (!confirm(`¿Aprobar "${v.nombre}"?\n\nQueda como la ÚNICA versión del proyecto: licitaciones, producción, compras, cronograma, cliente y tesorería trabajan con ella. Las demás se archivan (no se borran).`)) return;
+        try {
+            if (!(await _cambiarDeTrabajo('aprobar', vid, v))) return;
+            vistaVersion = vid; _guardarVista(); render();
+            alert('✅ ' + v.nombre + ' aprobada.');
+        } catch (e) { alert('No se pudo aprobar: ' + e.message); }
+    }
+
+    function compararVersiones() {
+        const vs = _listaVersiones();
+        const caps = vs.map(v => ({ v, caps: Versiones.capitulos(data, v.id), total: Versiones.total(data, v.id) }));
+        const nombres = [];
+        caps.forEach(c => c.caps.forEach(k => { const key = k.nombre.trim().toUpperCase(); if (!nombres.includes(key)) nombres.push(key); }));
+        const celda = (c, key) => { const k = c.caps.filter(x => x.nombre.trim().toUpperCase() === key); return k.length ? fMoneyS(k.reduce((s, x) => s + x.total, 0)) : '—'; };
+        const html = `<div style="overflow-x:auto;"><table class="ver-tab"><thead><tr><th>Capítulo</th>${caps.map(c => `<th>${_escV(c.v.nombre)}<div class="ver-sub">${Versiones.NOMBRE_ESTADO[c.v.estado]}</div></th>`).join('')}</tr></thead>
+            <tbody>${nombres.map(key => `<tr><td>${_escV(key)}</td>${caps.map(c => `<td>${celda(c, key)}</td>`).join('')}</tr>`).join('')}</tbody>
+            <tfoot><tr><td>TOTAL (sin impuestos)</td>${caps.map(c => `<td>${fMoneyS(c.total)}</td>`).join('')}</tr></tfoot></table></div>`;
+        document.getElementById('ver-comp-body').innerHTML = html;
+        document.getElementById('mod-ver-comp').style.display = 'flex';
+    }
+
 
     // ── Contexto IA por ítem ──────────────────────────────────────────
     function _buildCtxPanel(i, item) {
@@ -1138,7 +1351,7 @@
 
     function calcGlobal(forceSub = null) {
         let subtotal = forceSub !== null ? forceSub : 0;
-        if(forceSub === null) { data.forEach(i => { if(i.type !== 'chapter' && i.activo !== false) subtotal += (stripZeros(i.cant) * stripZeros(i.pu)); }); }
+        if(forceSub === null) { const _v = Versiones.vids(data), _vv = _vista(); data.forEach((i, n) => { if(_v[n] === _vv && i.type !== 'chapter' && i.activo !== false) subtotal += (stripZeros(i.cant) * stripZeros(i.pu)); }); }
 
         const pct = parseFloat(document.getElementById('t-desc-pct').value) || 0;
         const desc = Math.round(subtotal * pct / 100 * 100) / 100;
@@ -1163,7 +1376,18 @@
         document.getElementById('t-sub').innerText = fMoney(subtotal); document.getElementById('t-iva').innerText = fMoney(iva);
         document.getElementById('t-it').innerText = fMoney(it); document.getElementById('t-total').innerText = fMoney(finalTotal) + " Bs";
 
-        db.ref('proyectos/' + cid + '/' + pid + '/presupuesto_total').set(finalTotal);
+        // El total del PROYECTO es el de la versión de trabajo (aunque se esté viendo otra)
+        const lbl = document.getElementById('t-ver-lbl');
+        if (_vista() === _vidTrabajo()) {
+            db.ref('proyectos/' + cid + '/' + pid + '/presupuesto_total').set(finalTotal);
+            if (lbl) lbl.textContent = '';
+        } else {
+            const sT = Versiones.total(data, _vidTrabajo()), dT = Math.round(sT * pct / 100 * 100) / 100, bT = sT - dT;
+            const tT = bT + (document.getElementById('sw-imp').checked ? bT * 0.16 : 0);
+            db.ref('proyectos/' + cid + '/' + pid + '/presupuesto_total').set(tT);
+            const vV = Versiones.buscar(versiones, _vista(), data);
+            if (lbl) lbl.textContent = (vV ? vV.nombre : '') + ' (no suma al proyecto)';
+        }
     }
 
     // ── Guardado sin pisar a otros (Sesión 9, auditoría) ──────────────────────────────
@@ -2135,7 +2359,8 @@
         const headerRow = 4; // 0-indexed row of the column headers
         let subtotal = 0;
 
-        data.forEach(item => {
+        data.forEach((item, _n) => {
+            if (!_enVista(_n)) return;   // solo la versión que se está viendo
             if (item.activo === false) return;
             if (item.type === 'chapter') {
                 aoa.push([item.name || 'CAPÍTULO', '', '', '', '']);
@@ -2279,15 +2504,20 @@
             if (!window.jspdf || !window.jspdf.jsPDF) throw new Error("La librería PDF no cargó.");
             if (!window.PdfCotizacion) throw new Error("No cargó el generador de PDF (recargá la página).");
             const proyecto = document.getElementById('h-pro').innerText, cliente = document.getElementById('h-cli').innerText;
+            // Versiones: sale la versión que se está viendo (si no es la de trabajo, se pregunta) y la dice el archivo
+            const _vv = _vista(), _verObj = Versiones.buscar(versiones, _vv, data);
+            if (_hayVersiones() && _vv !== _vidTrabajo() && !confirm(`Vas a generar el PDF de "${_verObj ? _verObj.nombre : _vv}", que no es la versión de trabajo. ¿Seguir?`)) return;
             const pres = {
-                items: data, fecha: document.getElementById('h-date').value, impuestos: document.getElementById('sw-imp').checked,
+                items: Versiones.filas(data, _vv).map(f => f.item), fecha: document.getElementById('h-date').value, impuestos: document.getElementById('sw-imp').checked,
                 descuento: parseFloat(document.getElementById('t-desc-val').value) || 0, descuento_pct: parseFloat(document.getElementById('t-desc-pct').value) || 0,
                 cond: { pago: document.getElementById('c-pago').value, validez: document.getElementById('c-validez').value, entrega: document.getElementById('c-entrega').value.trim().slice(0, 80),
                     montaje: document.getElementById('sw-mont').checked, desmontaje: document.getElementById('sw-desm').checked },
             };
+            const _conV = _hayVersiones() && _verObj;
             const doc = await PdfCotizacion.generar({ jsPDF: window.jspdf.jsPDF, modo, pres, montoCierre, proyecto, cliente,
-                fechaHoy: new Date().toLocaleDateString(), logo: await getLogoBase64Async(), cargarImagen: getBase64ImageFromUrl });
-            doc.save(PdfCotizacion.nombreArchivo({ proyecto, cliente, modo, fecha: new Date() }));
+                fechaHoy: new Date().toLocaleDateString(), logo: await getLogoBase64Async(), cargarImagen: getBase64ImageFromUrl,
+                version: _conV ? Versiones.encabezado(_verObj) : undefined });
+            doc.save(PdfCotizacion.nombreArchivo({ proyecto, cliente, modo, fecha: new Date(), version: _conV ? Versiones.paraArchivo(_verObj) : undefined }));
         } catch (error) {
             console.error(error);
             alert("Error Técnico: " + error.message);
@@ -7393,9 +7623,12 @@ async function ejecutarCopia(targetPid, targetPname, el) {
     if (!confirm(`¿Copiar ${n} ítem${n>1?'s':''} al presupuesto de "${targetPname}"?\nSe agregarán al final.`)) return;
     if (el) { el.style.opacity = '0.5'; el.style.pointerEvents = 'none'; }
     try {
-        const itemsToCopy = [..._copySelected].sort((a,b)=>a-b).map(i => { const c = JSON.parse(JSON.stringify(data[i])); if (c.id) c.id = db.ref().push().key; return c; });
+        const itemsToCopy = [..._copySelected].sort((a,b)=>a-b).map(i => { const c = JSON.parse(JSON.stringify(data[i])); if (c.id) c.id = db.ref().push().key; delete c.version_id; return c; });
         const snap = await db.ref('proyectos/' + destCid + '/' + targetPid + '/presupuesto/items').once('value');
         const existingItems = snap.val() || [];
+        // en el otro proyecto entran en su versión de trabajo (si tiene versiones)
+        const vsDest = (await db.ref('proyectos/' + destCid + '/' + targetPid + '/presupuesto/versiones').once('value')).val();
+        if (vsDest && Object.keys(vsDest).length) { const vd = Versiones.deTrabajo(vsDest, Versiones.comoLista(existingItems)); itemsToCopy.forEach(c => { c.version_id = vd; }); }
         const newItems = Array.isArray(existingItems) ? [...existingItems, ...itemsToCopy] : [...Object.values(existingItems), ...itemsToCopy];
         await db.ref('proyectos/' + destCid + '/' + targetPid + '/presupuesto/items').set(newItems);
         document.getElementById('mod-copiar-pres').style.display = 'none';
@@ -7594,7 +7827,8 @@ async function _pdfParaMail() {
     doc.text(`Fecha: ${fecha}`, 14, 42);
 
     const rows = []; let subtotal = 0;
-    (data || []).forEach(item => {
+    (data || []).forEach((item, _n) => {
+        if (!_enVista(_n)) return;   // solo la versión que se está viendo
         if (item.type === 'chapter') {
             rows.push([{ content: (item.desc||'').toUpperCase(), colSpan: 5, styles: { fontStyle:'bold', fillColor:[40,40,40], textColor:[255,255,255] } }]);
         } else {

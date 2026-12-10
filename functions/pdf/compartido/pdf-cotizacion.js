@@ -11,7 +11,10 @@
  *     logo,                          // dataURL JPEG del logo (o null)
  *     cargarImagen(url),             // → Promise<dataURL JPEG | null> (anexo fotográfico y planos)
  *   }) → Promise<jsPDF>
- *   PdfCotizacion.nombreArchivo({proyecto, cliente, modo, fecha: Date}) → "MMDD_PROYECTO_CLIENTE[_CON_IMP].pdf"
+ *   PdfCotizacion.nombreArchivo({proyecto, cliente, modo, fecha: Date, version?}) → "MMDD_PROYECTO_CLIENTE[_CON_IMP].pdf";
+ *     con version (presupuesto con versiones, ej. "V2 Aprobada"): "Proyecto - Cliente - V2 Aprobada[ - con impuestos].pdf"
+ *   o.version (opcional, en generar): "Versión: V2 – Aprobada · 2026-12-10" debajo de la fecha. Los ítems que llegan en
+ *     pres.items ya vienen filtrados por versión (los arma quien llama, con public/js/versiones.js).
  *   PdfCotizacion.membrete(doc, logo) → logo arriba y pie de Rubik en todas las páginas (también lo usan otros PDF del presupuesto)
  */
 (function (global) {
@@ -114,6 +117,10 @@
     }
 
     function nombreArchivo(o) {
+        if (o.version) {
+            var limpio = function (t) { return String(t || '').replace(/\n/g, ' ').replace(/[–—]/g, '-').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim(); };
+            return [limpio(o.proyecto) || 'Proyecto', limpio(o.cliente) || 'Cliente', limpio(o.version)].join(' - ') + (o.modo === 'impuestos_por_item' ? ' - con impuestos' : '') + '.pdf';
+        }
         var dDate = o.fecha instanceof Date ? o.fecha : new Date();
         var mm = String(dDate.getMonth() + 1).padStart(2, '0'); var dd = String(dDate.getDate()).padStart(2, '0');
         var safeProName = String(o.proyecto || 'PROYECTO').toUpperCase().replace(/\n/g, ' ').replace(/[^a-zA-Z0-9_\- ]/g, "").trim().replace(/ /g, '_');
@@ -134,6 +141,7 @@
             let dateStrVal = pres.fecha || o.fechaHoy || new Date().toLocaleDateString();
 
             doc.text(`Cliente: ${cNameStr}`, 14, 30); doc.text(`Proyecto: ${pNameStr}`, 14, 35); doc.text(`Fecha: ${dateStrVal}`, 14, 40);
+            if (o.version) { doc.setFont(undefined, 'bold'); doc.text(String(o.version), 14, 44.5); doc.setFont(undefined, 'normal'); }
             
             const rows = []; const anexos = []; let subtotal = 0;
             
@@ -159,7 +167,7 @@
             if (typeof doc.autoTable !== 'function') throw new Error("La librería de Tablas no cargó.");
 
             const _desc1 = _pdfCeldaDesc(doc);
-            doc.autoTable({ startY: 45, head: [['Descripción', 'Und', 'Cant', 'P.U. (Bs)', 'Total (Bs)']], body: _pdfSinCapitulosVacios(rows),
+            doc.autoTable({ startY: o.version ? 49 : 45, head: [['Descripción', 'Und', 'Cant', 'P.U. (Bs)', 'Total (Bs)']], body: _pdfSinCapitulosVacios(rows),
                 styles: { cellPadding: 3, fontSize: 9 }, margin: { top: 20, bottom: 22 }, rowPageBreak: 'avoid',
                 columnStyles: { 0: { cellWidth: 97 }, 1: { cellWidth: 16, halign: 'center' }, 2: { cellWidth: 14, halign: 'center' }, 3: { cellWidth: 26, halign: 'right' }, 4: { cellWidth: 28, halign: 'right' } },
                 didParseCell: _desc1.didParseCell, willDrawCell: _desc1.willDrawCell, didDrawCell: _desc1.didDrawCell
@@ -268,6 +276,7 @@
             doc.text(`Cliente: ${cNameStr}`, 14, 25);
             doc.text(`Proyecto: ${pNameStr}`, 14, 31);
             doc.text(`Fecha: ${dateStrVal}`, 14, 37);
+            if (o.version) doc.text(String(o.version), 90, 37);
             doc.setTextColor(0, 0, 0); // reset
 
             // ── Build rows ───────────────────────────────────────────────────

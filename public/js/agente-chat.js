@@ -400,7 +400,9 @@
     window._agAplicar = function () {
         if (!borrador || typeof data === 'undefined' || !window.AgenteBorrador) return alert('No se pudo leer el presupuesto.');
         var items;
-        try { items = AgenteBorrador.aItemsPresupuesto(borrador, { conv: conv, capitulos: $('ag-con-cap') ? $('ag-con-cap').checked : true, fecha: Date.now() }); }
+        // versión del presupuesto: la de la conversación (nueva_version) o la que se está viendo
+        var vidConv = (metas[conv] && metas[conv].version_id) || (typeof _hayVersiones === 'function' && _hayVersiones() && typeof _vista === 'function' ? _vista() : null);
+        try { items = AgenteBorrador.aItemsPresupuesto(borrador, { conv: conv, capitulos: $('ag-con-cap') ? $('ag-con-cap').checked : true, fecha: Date.now(), version_id: vidConv }); }
         catch (e) { return alert('No se aplicó: ' + e.message); }
         var n = items.filter(function (x) { return x.type === 'item'; }).length;
         if (!n) return alert(borrador.supuestos_pendientes ? 'Todos los ítems tienen supuestos sin confirmar: confirmalos primero.' : 'El borrador no tiene ítems.');

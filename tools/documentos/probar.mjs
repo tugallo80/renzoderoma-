@@ -190,6 +190,31 @@ await prueba('órdenes: producción, impresión (artes guardadas + las de las me
     assert.deepEqual(sufijos, { produccion: 'ESTRUCTURAS.pdf', impresion: 'ORDEN_IMPRESION.pdf', impresion_con_imagen: 'ORDEN_IMPRESION.pdf', completa: 'ORDEN_COMPLETA.pdf' });
 });
 
+await prueba('órdenes con versiones: solo la versión de trabajo (sin reindexar) y la versión en el encabezado', async () => {
+    const P = require('../../functions/pdf/compartido/pdf-produccion.js');
+    const { jsPDF: J } = require('../../functions/node_modules/jspdf');
+    require('../../functions/node_modules/jspdf-autotable').applyPlugin(J);
+    const items = [
+        { type: 'chapter', name: 'Stand V1', version_id: 'v1' },
+        { desc: 'Mostrador viejo', cant: 1, und: 'pza' },
+        { type: 'chapter', name: 'Stand V2', version_id: 'v2' },
+        { desc: 'Mostrador nuevo', cant: 1, und: 'pza' },
+        { desc: 'Lona fondo', cant: 1, und: 'm2', measures: [{ d: 'Fondo', b: 3, h: 2, c: 1 }] },
+    ];
+    const enV2 = (n) => n >= 2;
+    const ctx = (extra) => ({ jsPDF: J, items, artsData: P.armarArtes(items, {}), proyecto: 'Demo', cliente: 'Cli', fecha: '10/12/2026', cargarImagen: async () => null, ...extra });
+    for (const modo of ['produccion', 'completa', 'impresion']) {
+        const con = await textoPdf(Buffer.from((await P.generar(modo, ctx({ filtro: enV2, version: 'Versión: V2 – Aprobada · 2026-12-10' }))).doc.output('arraybuffer')).toString('base64'));
+        assert.match(con, /V2 – Aprobada/i, modo + ': versión en el encabezado');
+        assert.doesNotMatch(con, /Mostrador viejo|Stand V1/, modo + ': nada de la otra versión');
+        if (modo !== 'impresion') assert.match(con, /Mostrador nuevo/, modo + ': ítem de la versión de trabajo');
+        const sin = await textoPdf(Buffer.from((await P.generar(modo, ctx({}))).doc.output('arraybuffer')).toString('base64'));
+        assert.doesNotMatch(sin, /Versión:/i, modo + ': sin versiones no se imprime nada nuevo');
+        if (modo !== 'impresion') assert.match(sin, /Mostrador viejo/, modo + ': sin filtro van todas las filas');
+    }
+    assert.deepEqual(P.soloFilas(items, enV2).map((x) => !!x), [false, false, true, true, true], 'mismas posiciones');
+});
+
 await prueba('liquidación de contrato: acordado, anticipos, saldo y comprobante', async () => {
     const d = datos();
     d.proyectos.cliA.proyA.licitaciones.L1.pagos = {

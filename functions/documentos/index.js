@@ -19,12 +19,13 @@
 const fs = require("fs");
 const path = require("path");
 const C = require("../operaciones/comun");
+const Versiones = require("../agente/compartido/versiones.js");
 
 const MAX_PDF = 10 * 1024 * 1024;
 const MAX_IMG = 12 * 1024 * 1024;
 const IMG_OK = /^https:\/\/(firebasestorage\.googleapis\.com|storage\.googleapis\.com)\//;
 
-const RUTAS = [/^proyectos\/[^/]+\/[^/]+\/(nombre|licitaciones\/[^/]+|presupuesto|presupuesto\/items|monto_cierre|artes_data)$/, /^clientes\/[^/]+\/nombre$/,
+const RUTAS = [/^proyectos\/[^/]+\/[^/]+\/(nombre|licitaciones\/[^/]+|presupuesto|presupuesto\/items|presupuesto\/versiones|monto_cierre|artes_data)$/, /^clientes\/[^/]+\/nombre$/,
     /^caja_chica\/[^/]+$/, /^personal$/, /^personal\/[^/]+\/(nombre|telefono)$/,   // rendición
     /^proyectos$/];   // consolidado del contratista (todos sus contratos)
 const ARCHIVOS = [/^documentos\/[^/]+\/[^/]+\/[A-Za-z0-9_.-]+\.pdf$/, /^documentos\/(rendiciones|contratistas)\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\.pdf$/];
@@ -111,22 +112,36 @@ async function pdfCotizacion(almacen, b) {
     const [pres, cierre] = await Promise.all([almacen.leer(`proyectos/${p.cid}/${p.pid}/presupuesto`), almacen.leer(`proyectos/${p.cid}/${p.pid}/monto_cierre`)]);
     if (!pres || !pres.items) C.falla("El proyecto no tiene presupuesto.", 404);
     const P = require("../pdf/compartido/pdf-cotizacion.js");
+    // Versiones: sale la versión pedida (version_id) o la de trabajo (aprobada, si no la activa); con versiones, el nombre
+    // del archivo y el encabezado la dicen. Sin versiones, igual que siempre.
+    const items = Versiones.comoLista(pres.items);
+    const vid = b.version_id ? C.id(b.version_id, "Versión") : Versiones.deTrabajo(pres.versiones, items);
+    const ver = Versiones.buscar(pres.versiones, vid, items);
+    if (b.version_id && !ver) C.falla(`No existe la versión ${vid}.`, 404);
+    const conVersiones = !!(pres.versiones && Object.keys(pres.versiones).length && ver);
+    const presV = Object.assign({}, pres, { items: Versiones.filas(items, vid).map((f) => f.item) });
     const { cargarImagen } = crearCargador({ soloJpeg: true });
-    const doc = await P.generar({ jsPDF: jsPDF(), modo, pres, montoCierre: parseFloat(cierre) || 0, proyecto: p.proyecto, cliente: p.cliente,
-        fechaHoy: fechaBo(almacen.ahora()), logo: await cargarImagen("logo-presupuesto"), cargarImagen });
-    return { nombre: P.nombreArchivo({ proyecto: p.proyecto, cliente: p.cliente, modo, fecha: hoyComoDate(almacen.ahora()) }), doc };
+    const doc = await P.generar({ jsPDF: jsPDF(), modo, pres: presV, montoCierre: parseFloat(cierre) || 0, proyecto: p.proyecto, cliente: p.cliente,
+        fechaHoy: fechaBo(almacen.ahora()), logo: await cargarImagen("logo-presupuesto"), cargarImagen,
+        version: conVersiones ? Versiones.encabezado(ver) : undefined });
+    return { nombre: P.nombreArchivo({ proyecto: p.proyecto, cliente: p.cliente, modo, fecha: hoyComoDate(almacen.ahora()), version: conVersiones ? Versiones.paraArchivo(ver) : undefined }),
+        doc, version: conVersiones ? Versiones.etiqueta(ver) : undefined };
 }
 
 const TIPOS_ORDEN = ["produccion", "impresion", "impresion_con_imagen", "completa"];
 async function pdfOrden(almacen, b) {
     const p = await datosProyecto(almacen, b);
     const modo = TIPOS_ORDEN.includes(b.modo) ? b.modo : "produccion";
-    const [items, artes] = await Promise.all([almacen.leer(`proyectos/${p.cid}/${p.pid}/presupuesto/items`), almacen.leer(`proyectos/${p.cid}/${p.pid}/artes_data`)]);
+    const [items, artes, versiones] = await Promise.all([almacen.leer(`proyectos/${p.cid}/${p.pid}/presupuesto/items`), almacen.leer(`proyectos/${p.cid}/${p.pid}/artes_data`),
+        almacen.leer(`proyectos/${p.cid}/${p.pid}/presupuesto/versiones`)]);
     if (!items) C.falla("El proyecto no tiene presupuesto.", 404);
     const P = require("../pdf/compartido/pdf-produccion.js");
     const { cargarImagen } = crearCargador({ soloJpeg: true });
+    // solo la versión de trabajo (aprobada, si no la activa), con la versión en el encabezado si hay versiones
+    const t = Versiones.enTrabajo({ items, versiones });
     const r = await P.generar(modo, { jsPDF: jsPDF(), items, artsData: P.armarArtes(items, artes || {}), proyecto: p.proyecto, cliente: p.cliente,
-        fecha: fechaBo(almacen.ahora()), fechaCorta: fechaBo(almacen.ahora()), cargarImagen });
+        fecha: fechaBo(almacen.ahora()), fechaCorta: fechaBo(almacen.ahora()), cargarImagen,
+        filtro: Versiones.filtroTrabajo({ items, versiones }), version: versiones && t.version ? Versiones.encabezado(t.version) : undefined });
     return { nombre: P.nombreArchivo({ proyecto: p.proyecto, cliente: p.cliente, sufijo: r.sufijo, fecha: hoyComoDate(almacen.ahora()) }), doc: r.doc };
 }
 

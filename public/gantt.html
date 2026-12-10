@@ -23,6 +23,7 @@
     </script>
     <script src="/js/firecache.js?v=7"></script>
     <script src="/js/auth-guard.js?v=4"></script>
+    <script src="/js/versiones.js?v=1"></script>
 
     <style>
         :root {
@@ -395,7 +396,7 @@
             <div class="pdf-header">
                 <div class="header-title">
                     <h1 id="ui-project-name">Cargando Proyecto...</h1>
-                    <p>Cronograma de Ejecución (GANTT)</p>
+                    <p>Cronograma de Ejecución (GANTT)<span id="ui-version"></span></p>
                 </div>
                 <img loading="lazy" decoding="async" src="logo.jpg" alt="Logo" class="brand-logo" onerror="this.style.display='none'">
             </div>
@@ -513,9 +514,16 @@
                 projectInfo.items = []; 
                 let sumGlobalProgress = 0, countGlobalTasks = 0;
                 
+                // Versiones del presupuesto: solo los ítems de la versión de trabajo (aprobada, si no la activa). Las tareas
+                // de ítems de otras versiones quedan guardadas en gantt/items/{índice} pero no se muestran.
+                const presG = data.presupuesto || {};
+                const enVersion = Versiones.filtroTrabajo(presG);
+                const tG = Versiones.enTrabajo(presG);
+                const elVer = document.getElementById('ui-version');
+                if (elVer) elVer.textContent = presG.versiones && tG.version ? ' · Versión: ' + Versiones.etiqueta(tG.version) : '';
                 if (data.presupuesto && data.presupuesto.items) {
-                    data.presupuesto.items.forEach((pItem, index) => {
-                        if (!pItem || !pItem.desc || pItem.type === 'chapter') return; 
+                    Versiones.comoLista(data.presupuesto.items).forEach((pItem, index) => {
+                        if (!pItem || !pItem.desc || pItem.type === 'chapter' || !enVersion(index)) return; 
 
                         let parsedItem = { index: index, id: `item_${index}`, name: pItem.desc, start: null, end: null, progress: 0, tasks: [] };
                         let sumItemProgress = 0, countItemTasks = 0;
@@ -1148,9 +1156,11 @@
             if(!globalMinDate || !projectInfo.end) return alert("Define fechas primero.");
             showLoader("IA planificando cronograma optimizado...");
             try {
-                const snap = await firebase.database().ref(`proyectos/${currentCid}/${currentPid}/presupuesto/items`).once('value');
-                const items = snap.val() || [];
-                let promptData = Object.keys(items).map(k => ({ id: k, d: items[k].desc, type: items[k].type })).filter(i => i.d && i.type !== 'chapter');
+                const snap = await firebase.database().ref(`proyectos/${currentCid}/${currentPid}/presupuesto`).once('value');
+                const presIA = snap.val() || {};
+                const items = presIA.items || [];
+                const enVersionIA = Versiones.filtroTrabajo(presIA);   // solo la versión de trabajo (el id sigue siendo el índice real)
+                let promptData = Object.keys(items).filter(k => items[k] && enVersionIA(Number(k))).map(k => ({ id: k, d: items[k].desc, type: items[k].type })).filter(i => i.d && i.type !== 'chapter');
 
                 let sysPrompt = `Eres el Director de Producción de Rubik Bolivia. Desglosa estos ítems en tareas (Ej: Compra, Corte, Armado, Instalación).
 Rango estricto: ${globalMinDate} a ${projectInfo.end}.

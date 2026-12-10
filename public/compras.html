@@ -30,6 +30,7 @@
     <script src="/js/firecache.js?v=7"></script>
     <script src="/js/auth-guard.js?v=4"></script>
     <script src="/js/compras-api.js?v=1"></script>
+    <script src="/js/versiones.js?v=1"></script>
     <script src="/js/operaciones-api.js?v=4"></script>
 
     <style>
@@ -388,6 +389,7 @@
                 let chk = document.querySelector(`.mat-chk[data-idx="${idx}"][data-midx="${mIdx}"]`);
                 let inpReal = document.getElementById(`mat-real-${idx}-${mIdx}`);
                 let reqMat = { ...m }; if(inpReal && inpReal.value) reqMat.p_real = parseFloat(inpReal.value); reqMat.selected = (chk && chk.checked);
+                if (window.versionTrabajo) { reqMat.version_id = window.versionTrabajo.id; reqMat.version_nombre = window.versionTrabajo.nombre; }
                 if(reqMat.selected) { itemsSelectedCount++; requeridasArray.push(reqMat); }
             });
             updates[`proyectos/${cid}/${pid}/presupuesto/items/${idx}/compras_requeridas`] = requeridasArray.length > 0 ? requeridasArray : null; 
@@ -401,6 +403,7 @@
         const { jsPDF } = window.jspdf; const doc = new jsPDF('p', 'mm', 'a4');
         doc.setFontSize(18); doc.setFont(undefined, 'bold'); doc.text("COTIZACIÓN DE MATERIALES - RUBIK OS", 14, 20);
         doc.setFontSize(10); doc.setFont(undefined, 'normal'); doc.text(`PROYECTO: ${pName}`, 14, 28); doc.text(`FECHA: ${new Date().toLocaleDateString()}`, 14, 33);
+        if (window.versionTrabajo) doc.text(`VERSIÓN: ${window.versionTrabajo.nombre}`, 120, 28);
         let tableData = []; let totalEstimado = 0;
         Object.keys(budgetItems).forEach(idx => {
             let it = budgetItems[idx]; if(!it || it.type === 'chapter') return;
@@ -690,7 +693,15 @@
     db.ref(`proyectos/${cid}/${pid}`).on('value', snap => {
         if(!snap.exists()) { document.getElementById('global-loader').style.display = 'none'; return; }
         const data = snap.val();
-        window.budgetItems = data.presupuesto?.items || {};
+        // Versiones del presupuesto: materiales y KPIs solo de la versión de trabajo (aprobada, si no la activa).
+        // Se conserva el índice real de cada ítem (las claves del objeto) porque compras_requeridas se guarda por índice.
+        const presC = data.presupuesto || {};
+        const enVersionC = Versiones.filtroTrabajo(presC);
+        const tC = Versiones.enTrabajo(presC);
+        window.versionTrabajo = presC.versiones && tC.version ? { id: tC.vid, nombre: tC.version.nombre } : null;
+        const itemsC = presC.items || {};
+        window.budgetItems = {};
+        Object.keys(itemsC).forEach(k => { if (enVersionC(Number(k))) window.budgetItems[k] = itemsC[k]; });
         window.currentLics = data.licitaciones || {};
         
         renderContratos();
@@ -989,6 +1000,7 @@ JSON REQUERIDO:
                         factura: esFactura ? { nit: nitIA, razon_social: p.proveedor, nro: sn(p.factura_nro), fecha: fechaIA, monto: parseFloat(p.total) || 0 } : null,
                         items: (p.materiales || []).filter(m => m && m.mat).map(m => ({ material: m.mat, cantidad: parseFloat(m.cant) || 1, unidad: m.u || 'und', precio: parseFloat(m.pu) || 0 })),
                         items_referencia: true,
+                        version: window.versionTrabajo || undefined,   // versión del presupuesto (solo si tiene versiones)
                         foto: fotoCompra,
                     });
                     if (r.repetida) displayHtml += '<br><br><small>Esta compra ya estaba registrada.</small>';

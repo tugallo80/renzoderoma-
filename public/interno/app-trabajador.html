@@ -22,6 +22,7 @@
         if (!firebase.apps.length) firebase.initializeApp(window._rubikFirebaseConfig);
     </script>
     <script src="/js/firecache.js?v=7"></script>
+    <script src="/js/versiones.js?v=1"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
     <style>
@@ -498,7 +499,8 @@
                     
                     db.ref(`proyectos/${info.cid}/${pid}/p_name`).once('value').then(n => { if(n.exists()) projectCache[pid].pName = n.val(); checkAndRender(); });
                     db.ref(`proyectos/${info.cid}/${pid}/gantt/items`).on('value', g => { projectCache[pid].gantt = g.val() || {}; checkAndRender(); });
-                    db.ref(`proyectos/${info.cid}/${pid}/presupuesto/items`).on('value', p => { projectCache[pid].presupuesto = p.val() || {}; checkAndRender(); });
+                    db.ref(`proyectos/${info.cid}/${pid}/presupuesto/items`).on('value', p => { projectCache[pid].presTodo = p.val() || {}; aplicarVersionTrabajo(pid); checkAndRender(); });
+                    db.ref(`proyectos/${info.cid}/${pid}/presupuesto/versiones`).on('value', v => { projectCache[pid].versiones = v.val() || null; aplicarVersionTrabajo(pid); checkAndRender(); });
                     db.ref(`proyectos/${info.cid}/${pid}/licitaciones`).on('value', l => { projectCache[pid].licitaciones = l.val() || {}; checkAndRender(); });
                     db.ref(`proyectos/${info.cid}/${pid}/diseno`).once('value', d => { if(d.exists()) { let dis = d.val(); let arr = []; ['renders','fotos','planos'].forEach(cat => { if(dis[cat]) Object.values(dis[cat]).forEach(x => { if(x.url) arr.push({tipo:cat, url:x.url, nombre:x.nombre||cat}); }); }); projectCache[pid].disenos = arr; } });
                 });
@@ -509,6 +511,17 @@
                 window.workerSueldo = parseFloat(snap.val()) || 0; renderProduccionUI(); 
             });
         });
+    }
+
+    // Versiones del presupuesto (/js/versiones.js): el trabajador solo ve los ítems de la VERSIÓN DE TRABAJO (aprobada, o
+    // activa si no hay). Se conservan los índices (las tareas y el cronograma apuntan por posición). Sin versiones: igual que antes.
+    function aplicarVersionTrabajo(pid) {
+        const c = projectCache[pid]; if (!c) return;
+        const items = c.presTodo || {};
+        if (!c.versiones || typeof c.versiones !== 'object' || typeof Versiones === 'undefined') { c.presupuesto = items; c.versionNombre = null; return; }
+        const t = Versiones.enTrabajo({ items, versiones: c.versiones });
+        const out = {}; t.filas.forEach(f => { out[f.n] = f.item; });
+        c.presupuesto = out; c.versionNombre = t.version ? Versiones.etiqueta(t.version) : null;
     }
 
     function checkAndRender() { renderProyectos(); renderAgenda(); renderProduccionUI(); window.poblarSelectProyectos(); }
@@ -589,7 +602,7 @@
         let safeWorkerId = String(trueWorkerId).trim().toLowerCase();
 
         Object.keys(projectCache).forEach(pid => {
-            let cache = projectCache[pid]; let gItems = cache.gantt || {}; let pItems = cache.presupuesto || {};
+            let cache = projectCache[pid]; let gItems = cache.gantt || {}; let pItems = cache.presTodo || cache.presupuesto || {};   // solo para el nombre del ítem del cronograma
             Object.keys(gItems).forEach(k => {
                 let g = gItems[k]; if(!g || !g.subtasks) return;
                 Object.keys(g.subtasks).forEach(subKey => {
@@ -965,7 +978,8 @@
             Object.entries(chapHtml).forEach(([chap, items]) => {
                 html += `<div style="font-size:11px; font-weight:900; color:var(--gray); text-transform:uppercase; margin:12px 0 6px; padding-left:4px;">${chap}</div>${items}`;
             });
-            contProd.innerHTML = html || '<div class="empty-msg">Sin ítems registrados.</div>';
+            const verProd = projectCache[pid]?.versionNombre;
+            contProd.innerHTML = html ? (verProd ? `<div style="font-size:11px; font-weight:800; color:var(--blue); margin:4px 0 8px; padding-left:4px;">Versión: ${String(verProd).replace(/[<>&"]/g, '')}</div>` : '') + html : '<div class="empty-msg">Sin ítems registrados.</div>';
         }
 
         // ── Pestaña MIS ÍTEMS: solo las tareas asignadas a este trabajador (sin precios) ──
@@ -973,9 +987,10 @@
         contMios.innerHTML = '';
         let hasMios = false;
         // Agrupar por ítem padre
-        const miosGrupo = {};
+        const miosGrupo = {}; const miosVersiones = new Set();
         asignacionesInternas.forEach(sol => {
             if (sol.pid !== pid) return;
+            if (sol.version_nombre) miosVersiones.add(String(sol.version_nombre));
             const tareasRaw = sol.tareas
                 ? (Array.isArray(sol.tareas) ? sol.tareas : Object.values(sol.tareas))
                 : [];
@@ -989,7 +1004,7 @@
         if (!hasMios) {
             contMios.innerHTML = '<div class="empty-msg">No tienes tareas asignadas en este proyecto.</div>';
         } else {
-            let html = '';
+            let html = miosVersiones.size ? `<div style="font-size:11px; font-weight:800; color:var(--blue); margin:4px 0 8px; padding-left:4px;">Licitación sobre ${[...miosVersiones].join(' / ').replace(/[<>&"]/g, '')}</div>` : '';
             Object.entries(miosGrupo).forEach(([parent, tareas]) => {
                 html += `<div style="font-size:11px; font-weight:900; color:var(--gray); text-transform:uppercase; margin:12px 0 6px; padding-left:4px;">${parent}</div>`;
                 tareas.forEach(t => {
@@ -1020,7 +1035,7 @@
         let safeWorkerId = String(trueWorkerId).trim().toLowerCase();
 
         if(projectCache[pid] && projectCache[pid].gantt) {
-            let ganttData = projectCache[pid].gantt; let pItems = projectCache[pid].presupuesto || {}; 
+            let ganttData = projectCache[pid].gantt; let pItems = projectCache[pid].presTodo || projectCache[pid].presupuesto || {};   // solo para el nombre
             Object.keys(ganttData).forEach(itemIdx => {
                 let gItem = ganttData[itemIdx]; let parentDesc = pItems[itemIdx] ? pItems[itemIdx].desc : 'ÍTEM GENERAL';
                 if(gItem && gItem.subtasks) {

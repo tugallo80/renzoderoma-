@@ -196,12 +196,14 @@
             
             let hasTareas = false;
             let tareasGroup = {}; let planosGroup = {};
+            let versionesLic = new Set();   // versión del presupuesto sobre la que se licitó ("V2 – Aprobada"); las viejas no la tienen
 
             if(snap.exists()) {
                 snap.forEach(child => {
                     let sol = child.val();
                     let solPid = sol.proyecto_id || sol.pid;
                     if(solPid === pid && (sol.estado === 'adjudicado' || sol.estado === 'aprobado' || sol.estado === 'terminado')) {
+                        if(sol.version_nombre) versionesLic.add(String(sol.version_nombre));
                         if(sol.tareas) {
                             Object.keys(sol.tareas).forEach(tKey => {
                                 hasTareas = true; let t = sol.tareas[tKey];
@@ -227,6 +229,7 @@
 
             if(!hasTareas) contTareas.innerHTML = '<div class="empty-msg">Aún no tienes tareas aprobadas en este proyecto.</div>';
             else {
+                if(versionesLic.size) contTareas.innerHTML = `<div style="font-size:11px; font-weight:800; color:var(--blue); margin:4px 0 10px;">Licitación sobre ${[...versionesLic].join(' / ').replace(/[<>&"]/g, '')}</div>`;
                 Object.keys(tareasGroup).forEach((parent, i) => {
                     let hId = `chap-t-${i}`;
                     let html = `<div class="chapter-header" onclick="toggleChapter('${hId}')"><span>${parent}</span><i class="ph-bold ph-caret-down" id="icon-${hId}" style="transition:0.3s;"></i></div><div id="${hId}" style="display:block; margin-bottom:15px;">`;

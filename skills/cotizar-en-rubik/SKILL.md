@@ -103,12 +103,14 @@ Ej.: "entrá a STAND NEXCORP y bajá la cotización: MDF en vez de melamina, sin
 
 ## Versión económica (o cualquier versión nueva)
 
-1. `nueva_version {conv: <la que se ajusta>, titulo: "Versión 2 – económica"}` → `conv` nueva. Usala en el resto del chat.
+1. `nueva_version {conv: <la que se ajusta>, titulo: "V2 – económica"}` → crea la versión en el presupuesto (copia de la de
+   trabajo, como **borrador**: no suma) y una `conv` nueva. Usala en el resto del chat.
 2. Ajustá con `armar_borrador` (los ids de los ítems son nuevos; están en el borrador que devuelve).
-3. "Aplicalo" → `aplicar_al_presupuesto`: los ítems nuevos entran aparte, con su capítulo "(Versión 2 – económica)".
-4. Si la respuesta trae `version_anterior` (ítems de la versión anterior que siguen sumando), **preguntale si los apaga**
-   (el ojo: no se borran, se pueden volver a prender). Si dice que sí: `proponer_apagar_items` con esos ids → mostrale la lista
-   → registrá su "sí" → `confirmar_propuesta`. Nunca apagues ni borres nada sin ese sí.
+3. "Aplicalo" → `aplicar_al_presupuesto`: escribe en ESA versión. La anterior queda intacta.
+4. Para que la nueva sume (PDF, cliente), el dueño decide: `activar_version` o `aprobar_version` con su "sí" registrado.
+   Aprobar archiva las demás y la deja como versión de trabajo de todo el proyecto (licitaciones, producción, compras,
+   cronograma). Si `aprobar_version` devuelve `requiere_confirmacion`, mostrale la lista y repetí con `confirmado: true`
+   solo con su nuevo sí. Nunca apagues, archives ni borres nada sin ese sí.
 
 Detalle de cada herramienta y ejemplos: `referencias/herramientas.md`. Formatos de origen: `referencias/origenes.md`.
 Cronograma, producción, impresiones y licitaciones: `referencias/despues-de-cotizar.md`.

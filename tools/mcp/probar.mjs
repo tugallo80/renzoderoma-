@@ -372,7 +372,7 @@ prueba('ajustar una cotización vieja: listar_cotizaciones y retomar la conversa
     void m;
 });
 
-prueba('versión económica: copia aparte, aplicar entra aparte y apagar la anterior solo con propuesta → confirmación', async () => {
+prueba('versión económica: nueva_version crea la versión en el presupuesto, aplicar entra en ella, activar/aprobar con el sí del dueño; apagar solo con propuesta → confirmación', async () => {
     const ent = crearEntorno();
     const { item } = await cotizacionViejaDeLaApp(ent);
     const P = { cid: 'cliDemo', pid: 'proyDemo' };
@@ -381,7 +381,16 @@ prueba('versión económica: copia aparte, aplicar entra aparte y apagar la ante
     assert.notEqual(v.conv, 'principal');
     const it2 = v.borrador.capitulos[0].items[0];
     assert.notEqual(it2.id, item.id, 'ids nuevos: al aplicar entra aparte');
-    assert.equal(v.borrador.capitulos[0].nombre, 'Stand (Versión 2 – económica)');
+    assert.equal(v.borrador.capitulos[0].nombre, 'Stand', 'los capítulos ya no se renombran: la versión los separa');
+    assert.equal(v.version_presupuesto.version_id, 'v2');
+    assert.equal(v.version_presupuesto.estado, 'borrador');
+    assert.ok(v.version_presupuesto.respaldo, 'respaldo antes de crear la versión');
+    assert.deepEqual(v.versiones.map((x) => [x.version_id, x.estado]), [['v1', 'activa'], ['v2', 'borrador']]);
+    const pres = () => ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto;
+    const copia = Object.values(pres().items).find((x) => x.id === it2.id);
+    assert.ok(copia, 'la fila copiada en la versión nueva tiene el id del borrador nuevo');
+    assert.equal(copia.version_id, 'v2'); assert.equal(copia.agente.conv, v.conv);
+    assert.equal(ent.almacen.datos.proyectos.cliDemo.proyDemo.agente.conversaciones_meta[v.conv].version_id, 'v2');
     const C = { ...P, conv: v.conv };
     // la versión anterior quedó intacta
     assert.equal(ent.almacen.datos.proyectos.cliDemo.proyDemo.agente.borrador.capitulos[0].items[0].id, item.id);
@@ -392,12 +401,43 @@ prueba('versión económica: copia aparte, aplicar entra aparte y apagar la ante
     const copiado = Object.entries(ent.almacen.datos.proyectos.cliDemo.proyDemo.agente.conversaciones[v.conv].conversacion.mensajes).find(([, m]) => m.texto === 'aplicalo')[0];
     assert.match((await llamar(ent, 'aplicar_al_presupuesto', { ...C, confirmacion: `dueño:${copiado}` })).texto, /versión anterior/);
     const si = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'aplicá la económica' });
+    const nFilas = Object.keys(pres().items).length;
     const ap = await ok(ent, 'aplicar_al_presupuesto', { ...C, confirmacion: si.origen });
-    assert.equal(ap.agregados, 1);
-    assert.equal(ap.version_anterior.conv, 'principal');
-    assert.deepEqual(ap.version_anterior.items_prendidos.map((x) => x.desc), ['Mostrador']);
-    const items = () => ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.items;
+    assert.equal(ap.agregados, 0, 'actualiza la fila de la versión nueva en su lugar');
+    assert.equal(ap.actualizados, 1);
+    assert.equal(Object.keys(pres().items).length, nFilas, 'no duplica');
+    assert.equal(ap.version_anterior, undefined, 'con versiones no hace falta apagar la anterior');
+    assert.equal(ap.version.version_id, 'v2'); assert.equal(ap.version.suma_al_proyecto, false);
+    const items = () => Object.values(pres().items);
     assert.equal(items().filter((x) => x.desc === 'Mostrador').length, 2, 'las dos versiones en el presupuesto');
+    assert.equal(items().find((x) => x.id === item.id).pu, item.pu, 'la V1 quedó intacta');
+    // la versión borrador no suma: el total del proyecto sigue igual
+    const vp = await ok(ent, 'ver_presupuesto', P);
+    assert.equal(vp.total, totalAntes); assert.equal(vp.version.version_id, 'v1');
+    assert.ok(vp.filas.every((f) => f.capitulo || f.id !== it2.id), 'solo filas de la versión de trabajo');
+    const v2 = await ok(ent, 'ver_presupuesto', { ...P, version: 'v2' });
+    assert.equal(v2.version.suma_al_proyecto, false);
+    assert.ok(v2.filas.some((f) => f.id === it2.id));
+    assert.equal((await ok(ent, 'ver_presupuesto', { ...P, version: 'todas' })).filas.filter((f) => f.desc === 'Mostrador').length, 2);
+    const lp = (await ok(ent, 'listar_proyectos', { cid: 'cliDemo' })).proyectos.find((x) => x.pid === 'proyDemo');
+    assert.deepEqual(lp.versiones.map((x) => x.version_id), ['v1', 'v2']); assert.equal(lp.total, totalAntes);
+    // activar / aprobar: solo con el sí del dueño, con respaldo
+    assert.match((await llamar(ent, 'activar_version', { ...C, version_id: 'v2', confirmacion: 'dueño:-Kinventado' })).texto, /confirmación del dueño/);
+    const act = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'activá la económica' });
+    const ac = await ok(ent, 'activar_version', { ...C, version_id: 'v2', confirmacion: act.origen });
+    assert.equal(ac.de_trabajo, 'v2'); assert.ok(ac.respaldo);
+    assert.equal((await ok(ent, 'ver_presupuesto', P)).total, v2.total, 'ahora suma la económica');
+    assert.equal(pres().versiones.v1.estado, 'borrador');
+    const apr = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'aprobala' });
+    const ab = await ok(ent, 'aprobar_version', { ...C, version_id: 'v2', confirmacion: apr.origen });
+    assert.equal(pres().versiones.v2.estado, 'aprobada'); assert.equal(pres().versiones.v1.estado, 'archivada');
+    assert.equal(ab.de_trabajo, 'v2');
+    // con una aprobada, activar otra no se puede
+    assert.match((await llamar(ent, 'activar_version', { ...C, version_id: 'v1', confirmacion: apr.origen })).texto, /aprobada/);
+    // volver a la V1 (para seguir con la prueba de apagar): aprobarla
+    const vuelta = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'mejor aprobá la original' });
+    await ok(ent, 'aprobar_version', { ...C, version_id: 'v1', confirmacion: vuelta.origen });
+    assert.equal(pres().versiones.v1.estado, 'aprobada');
     // paso 1: propuesta, no cambia nada
     const vieja = items().find((x) => x.id === item.id);
     const pr = await ok(ent, 'proponer_apagar_items', { ...P, items: [item.id], motivo: 'reemplazado por la Versión 2 – económica' });
@@ -413,8 +453,7 @@ prueba('versión económica: copia aparte, aplicar entra aparte y apagar la ante
     assert.equal(cf.cambiados, 1);
     assert.equal(items().find((x) => x.id === item.id).activo, false, 'apagado, no borrado');
     assert.ok(items().some((x) => x.id === item.id));
-    const nueva = items().find((x) => x.agente && x.agente.conv === v.conv && x.type === 'item');
-    assert.equal(cf.total, r2(totalAntes - vieja.pu * vieja.cant + nueva.pu * nueva.cant), 'el total ya no suma la versión anterior');
+    assert.equal(cf.total, r2(totalAntes - vieja.pu * vieja.cant), 'el total (versión de trabajo, V1) ya no suma el ítem apagado');
     // respaldo del presupuesto antes de apagar
     const resp = Object.values(Object.values(ent.almacen.datos.respaldos_agente).pop()).find((x) => /confirmar_propuesta/.test(x.motivo));
     assert.ok(JSON.parse(resp.antes).find((x) => x.id === item.id).activo !== false);
@@ -1156,6 +1195,12 @@ prueba('poner_imagen_proyecto: portada del proyecto, la anterior queda en el his
 const B2 = require('../../functions/agente/compartido/agente-borrador.js');
 
 // ------------------------------------------------------------------ impuestos, entrega y PDF del presupuesto (functions/mcp/presupuesto-extra.js)
+prueba('presupuesto_total de cambiar_impuestos: solo la versión de trabajo (sin versiones, todo como siempre)', async () => {
+    const PX = require('../../functions/mcp/presupuesto-extra.js');
+    const items = [{ type: 'chapter', name: 'A' }, { desc: 'x', cant: 2, pu: 100 }, { type: 'chapter', name: 'A', version_id: 'v2' }, { desc: 'x', cant: 3, pu: 100, version_id: 'v2' }];
+    assert.equal(PX.totales({ items: items.slice(0, 2) }, false).total, 200);
+    assert.equal(PX.totales({ items, versiones: { v1: { nombre: 'V1', estado: 'archivada' }, v2: { nombre: 'V2', estado: 'aprobada' } } }, true).total, 348);   // 300 × 1,16
+});
 prueba('cambiar_impuestos: IVA 13% + IT 3% como calcGlobal de la app, con respaldo y presupuesto_total', async () => {
     const ent = crearEntorno();
     const P = { cid: 'cliDemo', pid: 'proyDemo' };

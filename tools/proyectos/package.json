@@ -1,1 +1,10 @@
-{ "name": "probar-proyectos", "private": true, "type": "module", "description": "Pruebas de la fórmula única de finanzas del proyecto (functions/proyectos).", "scripts": { "test": "node probar.mjs" } }
+{
+  "name": "probar-proyectos",
+  "private": true,
+  "type": "module",
+  "description": "Pruebas de la fórmula única de finanzas del proyecto (functions/proyectos).",
+  "scripts": {
+    "test": "node probar.mjs && node probar-versiones.mjs",
+    "pantalla": "node pantalla/probar-pantalla.mjs"
+  }
+}

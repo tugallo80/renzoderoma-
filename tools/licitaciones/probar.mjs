@@ -212,6 +212,44 @@ prueba('ítems de una licitación existente: ver, agregar (del presupuesto y lib
     err(await op(alm, 'cambiar_item', { lid: 'L2', tarea: k2, monto: 60, item: 99 }), /no existe/);
 });
 
+prueba('versiones: solo se licitan ítems de la versión de trabajo; la licitación nueva guarda version_id/version_nombre', async () => {
+    const alm = conEspejo(base());
+    const pr = alm.datos.proyectos.cliA.proyA.presupuesto;
+    // V1 (archivada): capítulo 0 + ítems 1-2 · V2 (aprobada): capítulo 3 + ítems 4-5. Los índices NO se mueven.
+    pr.items = [{ type: 'chapter', name: 'ORIGINAL', version_id: 'v1' }, { desc: 'Mostrador viejo' }, { desc: 'Letrero viejo' },
+        { type: 'chapter', name: 'NUEVO', version_id: 'v2' }, { desc: 'Mostrador' }, { desc: 'Letrero' }];
+    pr.versiones = { v1: { nombre: 'V1 – Original', estado: 'archivada' }, v2: { nombre: 'V2 – Aprobada', estado: 'aprobada', fecha: '2026-12-10' } };
+    err(await op(alm, 'crear', { worker_id: 'wPollo', alcance: [{ item: 1, monto: 100 }] }), /otra versión.*V1 – Original.*V2 – Aprobada/);
+    const r = ok(await op(alm, 'crear', { worker_id: 'wPollo', alcance: [{ item: 4, monto: 100 }] }));
+    const l = lic(alm, r.lid);
+    assert.equal(l.version_id, 'v2'); assert.equal(l.version_nombre, 'V2 – Aprobada');
+    assert.equal(l.tareas.m_4.originIdx, 4, 'el índice original se conserva');
+    assert.equal(alm.datos.personal.wPollo.solicitudes[r.lid].version_nombre, 'V2 – Aprobada', 'la copia del trabajador lo lleva');
+    assert.equal(r.licitacion.version_id, 'v2');
+    err(await op(alm, 'agregar_items', { lid: r.lid, alcance: [{ item: 2, monto: 50 }] }), /otra versión/);
+    ok(await op(alm, 'agregar_items', { lid: r.lid, alcance: [{ item: 5, monto: 50 }] }));
+    const k = Object.keys(lic(alm, 'L2').tareas || {})[0];
+    ok(await op(alm, 'agregar_items', { lid: 'L2', alcance: [{ descripcion: 'Suelto', monto: 10 }] }));
+    const suelto = Object.keys(lic(alm, 'L2').tareas).find((x) => x !== k);
+    err(await op(alm, 'cambiar_item', { lid: 'L2', tarea: suelto, monto: 10, item: 2 }), /otra versión/);
+    ok(await op(alm, 'cambiar_item', { lid: 'L2', tarea: suelto, monto: 10, item: 5 }));
+    // la pantalla: una tarea nueva de otra versión se rechaza; las licitaciones viejas sin version_id siguen igual
+    err(await op(alm, 'guardar', { licitacion: { worker_id: 'wOtro', estado: 'enviado', precio_propuesto: 1, tareas: { m_1: { task_name: 'x', subtotal: 1, originIdx: 1 } } } }), /otra versión/);
+    ok(await op(alm, 'guardar', { lid: 'L1', licitacion: Object.assign({}, lic(alm, 'L1'), { precio_propuesto: 2600 }) }));
+    assert.equal(lic(alm, 'L1').version_id, undefined, 'la vieja no se ata a ninguna versión');
+    const ls = ok(await L.atender(alm, { accion: 'listar', ...P }, DUENO));
+    assert.equal(ls.licitaciones.find((x) => x.lid === r.lid).version_nombre, 'V2 – Aprobada');
+    assert.equal(ls.licitaciones.find((x) => x.lid === 'L1').version_id, null);
+    const v = ok(await L.atender(alm, { accion: 'ver', ...P, lid: r.lid }, DUENO));
+    assert.equal(v.licitacion.version_id, 'v2');
+});
+
+prueba('sin versiones (presupuesto viejo): crear no guarda version_id y cualquier ítem se licita como antes', async () => {
+    const alm = base();
+    const r = ok(await op(alm, 'crear', { worker_id: 'wPollo', alcance: [{ item: 0, monto: 100 }] }));
+    assert.equal(lic(alm, r.lid).version_id, undefined); assert.equal(r.licitacion.version_nombre, null);
+});
+
 let bien = 0;
 for (const [nombre, fn] of pruebas) {
     try { await fn(); bien++; console.log('ok  ', nombre); }

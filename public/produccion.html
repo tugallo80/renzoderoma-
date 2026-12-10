@@ -9,7 +9,8 @@
     <script src="/js/viewmode.js?v=1"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
-    <script src="/js/pdf-produccion.js?v=1"></script>
+    <script src="/js/pdf-produccion.js?v=2"></script>
+    <script src="/js/versiones.js?v=1"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
@@ -288,6 +289,7 @@
     <div>
         <div class="header-title" id="h-pro">Cargando Proyecto...</div>
         <div class="header-sub">Tablero de Control de Producción</div>
+        <div class="header-sub" id="h-version" style="display:none; font-weight:800; color:var(--blue);"></div>
     </div>
 
     <div class="tabs-wrap">
@@ -638,6 +640,29 @@
     window.getValidKeys = getValidKeys;
     window.getValidStringsKeys = getValidStringsKeys;
 
+    // ── Versiones del presupuesto: producción trabaja SOLO sobre la versión de trabajo (aprobada; si no hay, la activa).
+    // Las filas de otras versiones se saltean SIN reindexar (estados, medidas y artes se guardan por índice real).
+    // Presupuesto sin versiones (V1 virtual): pasan todas las filas y no se muestra nada nuevo.
+    let _presVersiones = null;
+    window._esFilaDeTrabajo = () => true;
+    window._versionTrabajoTexto = '';
+    function _recalcularVersion() {
+        let texto = '';
+        if (window.Versiones && _presVersiones) {
+            const t = Versiones.enTrabajo({ items: allItems, versiones: _presVersiones });
+            window._esFilaDeTrabajo = n => t.vids[Number(n)] === t.vid;
+            texto = t.version ? Versiones.encabezado(t.version) : '';
+        } else {
+            window._esFilaDeTrabajo = () => true;
+        }
+        window._versionTrabajoTexto = texto;
+        const el = document.getElementById('h-version');
+        if (el) { el.textContent = texto; el.style.display = texto ? '' : 'none'; }
+    }
+    /** Como getValidKeys(allItems) pero solo con las filas de la versión de trabajo (índices reales). */
+    function keysTrabajo(obj) { return getValidKeys(obj).filter(k => window._esFilaDeTrabajo(k)); }
+    window.keysTrabajo = keysTrabajo;
+
     function loadWorkers() {
         // Cargar workers (best-effort — permission_denied no bloquea la carga de ítems)
         db.ref('personal').once('value', pSnap => {
@@ -647,10 +672,25 @@
             }
         }).catch(() => {}); // ignorar permission_denied
 
+        // Versiones primero (para no mostrar un instante las filas de otras versiones); si no se pueden leer, sigue sin filtro
+        let _itemsEscuchando = false;
+        const _escucharItems = () => { if (_itemsEscuchando) return; _itemsEscuchando = true; _escucharItemsPresupuesto(); };
+        db.ref(`proyectos/${cid}/${pid}/presupuesto/versiones`).on('value', vSnap => {
+            _presVersiones = vSnap.val() || null;
+            if (!_itemsEscuchando) { _escucharItems(); return; }
+            _recalcularVersion();
+            const _estado = (typeof _captureOpenState === 'function') ? _captureOpenState() : null;
+            renderTasks();
+            if (_estado && typeof _restoreOpenState === 'function') _restoreOpenState(_estado);
+        }, () => _escucharItems());
+    }
+
+    function _escucharItemsPresupuesto() {
         // Listener de ítems siempre activo, independiente de workers
         db.ref(`proyectos/${cid}/${pid}/presupuesto/items`).on('value', snap => {
             allItems = snap.val() || [];
             window.allItems = allItems;
+            _recalcularVersion();
             if (window._suppressRenderTasks) { window._suppressRenderTasks = false; return; }
             const _estadoAntes = (typeof _captureOpenState === 'function') ? _captureOpenState() : null;
             renderTasks();
@@ -786,7 +826,7 @@
         let currentChapterKey = 'general';
         let chaptersMap = { 'general': { name: 'Ítems Globales', html: '' } };
 
-        window.getValidKeys(window.allItems).forEach(idx => {
+        keysTrabajo(window.allItems).forEach(idx => {
             let item = allItems[idx];
             if(item.type === 'chapter') {
                 currentChapterKey = idx;
@@ -1024,7 +1064,7 @@
         let summaryBar = '';
         if (currentTab === 'items' && !isWorker) {
             let totalVendido = 0, totalCosto = 0, itemsConCosto = 0;
-            window.getValidKeys(window.allItems).forEach(idx => {
+            keysTrabajo(window.allItems).forEach(idx => {
                 const it = allItems[idx];
                 if (!it || it.type === 'chapter') return;
                 const pu   = parseFloat(it.pu   || 0);
@@ -3524,6 +3564,7 @@ ${imgParts.length>0?`Analiza las ${imgParts.length} imagen(es) adjunta(s).`:'Sin
             if (planosSnap.exists()) {
                 planosSnap.forEach(it => {
                     const v = it.val(); const idx = it.key;
+                    if (!window._esFilaDeTrabajo(idx)) return; // solo la versión de trabajo
                     if (v && v.cortes) {
                         Object.entries(v.cortes).forEach(([k, url]) => {
                             categorias['Planos (cortes)'].push({ url, item: v.desc || idx, key: `${idx}/cortes/${k}` });
@@ -3923,7 +3964,9 @@ ${imgParts.length>0?`Analiza las ${imgParts.length} imagen(es) adjunta(s).`:'Sin
 
     // Las órdenes en PDF las arma /js/pdf-produccion.js: el mismo código que usa el servidor para mandarlas por WhatsApp (Kay)
     function _ctxPdfProduccion() {
+        // filtro/version: solo la versión de trabajo y su nombre en el encabezado (vacío en presupuestos sin versiones)
         return { jsPDF: window.jspdf.jsPDF, items: allItems, artsData: window._artsData,
+            filtro: window._esFilaDeTrabajo, version: window._versionTrabajoTexto || undefined,
             proyecto: localStorage.getItem('rubik_current_pname'), cliente: localStorage.getItem('rubik_client_name'),
             fecha: new Date().toLocaleDateString('es-BO'), fechaCorta: new Date().toLocaleDateString(), cargarImagen: getBase64ImageFromUrl };
     }
@@ -3939,7 +3982,7 @@ ${imgParts.length>0?`Analiza las ${imgParts.length} imagen(es) adjunta(s).`:'Sin
     // Inicializa _artsData para todos los ítems gráficos (necesario si nunca se visitó la pestaña)
     window._artsDataInitialized = window._artsDataInitialized || new Set(); // índices ya inicializados (incluye vaciados explícitos)
     function _initAllArtsData() {
-        getValidKeys(allItems).forEach(idx => {
+        keysTrabajo(allItems).forEach(idx => {
             const item = allItems[idx];
             if (!item || item.type === 'chapter') return;
             const mainIsG = isGraphicTarget(item.desc, item.und);
@@ -4188,7 +4231,7 @@ ${imgParts.length>0?`Analiza las ${imgParts.length} imagen(es) adjunta(s).`:'Sin
         let allArtItems = [];
         let cTot = 0, cProc = 0, cDone = 0;
 
-        getValidKeys(allItems).forEach(idx => {
+        keysTrabajo(allItems).forEach(idx => {
             const item = window.allItems[idx];
             if (!item || item.type === 'chapter') return;
 
@@ -4827,7 +4870,7 @@ INSTRUCCIONES:
             if (window._iaScanItemIdx !== null) {
                 targetItems = [window._iaScanItemIdx];
             } else {
-                window.getValidKeys(window.allItems).forEach(idx => {
+                window.keysTrabajo(window.allItems).forEach(idx => {
                     const item = window.allItems[idx];
                     if (!item || item.type === 'chapter') return;
                     if (window.isGraphicTarget(item.desc, item.und)) targetItems.push(idx);
@@ -5090,6 +5133,7 @@ INSTRUCCIONES:
         let itemsToProcess = [];
         Object.keys(allItems).forEach(idx => {
             let it = allItems[idx];
+            if (!window._esFilaDeTrabajo(idx)) return; // solo la versión de trabajo
             if(it && it.type !== 'chapter' && !it.proceso_ia) {
                 itemsToProcess.push({id: idx, desc: it.desc || '', cant: it.cant || 1, und: it.und || 'GLB'});
             }
@@ -5394,6 +5438,7 @@ window.actualizarPreciosBDProd = async function() {
         Object.keys(items).forEach(idx => {
             const it = items[idx];
             if (!it || it.type === 'chapter') return;
+            if (!window._esFilaDeTrabajo(idx)) return; // solo la versión de trabajo
             const useProd = it.prod_apu && it.prod_apu.mat && it.prod_apu.mat.length > 0;
             const mats = useProd
                 ? it.prod_apu.mat.filter(m => m.d)
@@ -5562,6 +5607,7 @@ window.actualizarPreciosBDProd = async function() {
         Object.keys(items).forEach(idx => {
             const it = items[idx];
             if (!it) return;
+            if (!window._esFilaDeTrabajo(idx)) return; // solo la versión de trabajo
             if (it.type === 'chapter') {
                 const ch = document.createElement('div');
                 ch.className = 'ficha-ia-chapter-row';
@@ -5731,7 +5777,7 @@ SIN markdown.`;
             });
 
             // Guardar para PDF
-            window._fichaIAData = { projName, clientName, items: allItems, selected };
+            window._fichaIAData = { projName, clientName, items: allItems, selected, version: window._versionTrabajoTexto || '' };
 
             document.getElementById('ficha-ia-step1').style.display = 'none';
             document.getElementById('ficha-ia-step2').style.display = 'flex';
@@ -5763,6 +5809,7 @@ SIN markdown.`;
         doc.setFontSize(11); doc.setFont(undefined,'normal');
         doc.text(d.projName + (d.clientName ? ' — ' + d.clientName : ''), margin, 19);
         doc.setFontSize(9); doc.text('Rubik Bolivia · rubikbolivia.com', pageW - margin, 23, {align:'right'});
+        if (d.version) doc.text(d.version, margin, 25);
         y = 35;
 
         doc.setTextColor(30,30,30);

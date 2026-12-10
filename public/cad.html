@@ -22,6 +22,7 @@
 </script>
 <script src="https://unpkg.com/@phosphor-icons/web" defer></script>
 <script src="/js/auth-guard.js?v=4"></script>
+<script src="/js/versiones.js?v=1"></script>
 <style>
 :root {
   --bg: #f4f4f7;
@@ -2447,11 +2448,19 @@ function saveAsImageClean() {
 function saveToProduccion() {
   document.getElementById('save-popover').classList.add('hidden');
   if (!fbDb||!CLIENT_ID||!PROJECT_ID) { showToast('Configura el proyecto primero'); return; }
-  fbDb.ref('proyectos/'+CLIENT_ID+'/'+PROJECT_ID+'/presupuesto/items').once('value').then(function(snap) {
+  var base = 'proyectos/'+CLIENT_ID+'/'+PROJECT_ID+'/presupuesto/';
+  Promise.all([
+    fbDb.ref(base+'items').once('value'),
+    fbDb.ref(base+'versiones').once('value').catch(function() { return null; })
+  ]).then(function(res) {
+    var snap = res[0], versiones = res[1] && res[1].val();
     if (!snap.exists()) { showToast('No hay ítems en el presupuesto'); return; }
+    // Versiones del presupuesto: solo se ofrecen los ítems de la versión de trabajo (la key sigue siendo el índice real)
+    var enTrabajo = (window.Versiones && versiones) ? Versiones.filtroTrabajo({ items: snap.val(), versiones: versiones }) : function() { return true; };
     var allItems = [];
     snap.forEach(function(child) {
       var it = child.val();
+      if (!enTrabajo(Number(child.key))) return;
       if (it && it.type !== 'chapter' && it.desc) allItems.push({key: child.key, desc: it.desc});
     });
     if (!allItems.length) { showToast('No hay ítems en el presupuesto'); return; }

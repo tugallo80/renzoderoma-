@@ -37,6 +37,7 @@
     <script src="/js/firecache.js?v=7"></script>
     <script src="/js/auth-guard.js?v=4"></script>
     <script src="/js/registrar-sw-hub.js?v=1"></script>
+    <script src="/js/versiones.js?v=1"></script>
 
     <style>
         :root { --bg: #f2f2f7; --card: #ffffff; --blue: #007aff; --text: #1c1c1e; --orange: #ff9500; --green: #34c759; --red: #ff3b30; --purple: #af52de; --gray: #8e8e93; --border: #38383a;}
@@ -1072,7 +1073,8 @@ Recuerda aplicar siempre: [REGLA_UTILIDAD].`
                             if (!p || p.archivado === true) return;   // archivados (archivar-proyectos.html): fuera del contexto
                             let ppto = 0;
                             if(p.presupuesto && p.presupuesto.items) {
-                                const items = Array.isArray(p.presupuesto.items) ? p.presupuesto.items : Object.values(p.presupuesto.items);
+                                // solo la versión de trabajo del presupuesto (aprobada, o la activa)
+                                const items = Versiones.enTrabajo(p.presupuesto).filas.map(f => f.item);
                                 items.forEach(it => { if(it && it.type !== 'chapter') ppto += (parseFloat(it.cant)||1)*(parseFloat(it.pu)||0); });
                             }
                             contextDB.proyectos.push({ cid, pid: proyNode.key, cliente: clienteNombre, nombre: p.nombre||'(sin nombre)', estado: p.estado||'', monto: p.monto_cierre||ppto, descripcion: p.descripcion||'', fecha_creacion: (p.fecha_creacion||'').substring(0,10) });

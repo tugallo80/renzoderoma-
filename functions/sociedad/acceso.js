@@ -93,7 +93,8 @@ const LIC_VER = ["listar", "ver"], LIC_EDITAR = ["crear", "guardar", "agregar_it
 const REGLAS = {
     agente: Object.assign({ archivo: R("cid", "cotizaciones", "ver") },
         Object.fromEntries(["adjuntar", "enviar", "reintentar", "nueva", "detener"].map((a) => [a, R("cid", "cotizaciones", "editar")]))),
-    proyectos: { finanzas: R("cid", "finanzas", "ver"), cambiar_estado: R("cid", "proyecto", "editar"), cambiar_monto_cierre: R("cid", "finanzas", "editar") },
+    proyectos: { finanzas: R("cid", "finanzas", "ver"), cambiar_estado: R("cid", "proyecto", "editar"), cambiar_monto_cierre: R("cid", "finanzas", "editar"),
+        versiones: R("cid", "presupuesto", "editar") },
     compras: { registrar: R(async (b, ctx) => (b.categoria ? "Los gastos de funcionamiento son de Rubik." : (await ctx.espacioCliente(b.cid)) === "sociedad" ? true : "Las compras de un socio van a un proyecto de la sociedad."), "compras", "editar") },
     licitaciones: Object.assign({ trabajadores: R("libre", "licitaciones", "ver") },
         Object.fromEntries(LIC_VER.map((a) => [a, R("cid", "licitaciones", "ver")])),

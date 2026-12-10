@@ -35,6 +35,7 @@
     <script src="/js/pdf-rendicion.js?v=2"></script>
     <script src="/js/pdf-contratista.js?v=2"></script>
     <script src="/js/viewmode.js?v=1"></script>
+    <script src="/js/versiones.js?v=1"></script>
 
     <style>
         :root { --bg: #f4f4f7; --card: #fff; --text: #1a1a1a; --blue: #007aff; --green: #34c759; --orange: #ff9500; --red: #ff3b30; --gray: #8e8e93; --border: #d1d1d6; --purple: #af52de; }
@@ -2162,7 +2163,8 @@
                     const p = proyectosData[cid][pid];
                     if(!p || !['produccion','aprobado','entregado'].includes(p.estado||'')) return;
                     let montoTotal = 0;
-                    if(p.presupuesto && p.presupuesto.items) Object.values(p.presupuesto.items).forEach(it => { if(it && it.type !== 'chapter') montoTotal += (parseFloat(it.cant||1)*parseFloat(it.pu||0)); });
+                    // solo la versión de trabajo del presupuesto (aprobada, o la activa)
+                    if(p.presupuesto && p.presupuesto.items) Versiones.enTrabajo(p.presupuesto).filas.forEach(({ item: it }) => { if(it && it.type !== 'chapter') montoTotal += (parseFloat(it.cant||1)*parseFloat(it.pu||0)); });
                     if(montoTotal <= 0) return;
                     let pagado = 0;
                     Object.values(p.pagos || {}).forEach(pg => { if (pg) pagado += parseFloat(pg.monto || 0); });
