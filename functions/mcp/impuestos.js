@@ -13,7 +13,7 @@ module.exports = function crear({ falla, acotar }) {
                 title: "Compras y ventas para el contador (Impuestos)",
                 description: "Arma lo que pide el contador para Impuestos Nacionales de un mes (o de varios, hasta 12): "
                     + "EXCEL del Registro de Compras y Ventas (hojas Resumen, Compras_SIAT y Ventas_SIAT con las columnas del SIAT, Detalle con proyecto y enlace a cada factura, Observaciones) "
-                    + "y PDF con el resumen de IVA/IT por mes, los libros de compras y ventas y TODAS las facturas escaneadas a página completa. "
+                    + "y PDF con el resumen de IVA/IT por mes, un índice de todas las facturas con su página, los libros de compras y ventas y las facturas (fotos a página completa; las que vinieron en PDF, con sus páginas originales). "
                     + "Lee lo mismo que Tesorería → Impuestos (compras facturadas y facturas de venta; las anuladas no cuentan). Devuelve los totales "
                     + "(ventas, débito 13%, IT 3%, compras, crédito 13%, saldo IVA), las observaciones (facturas sin código de autorización, NIT incompleto, "
                     + "sin foto, repetidas) y los enlaces https de descarga. No cambia datos. Con muchas fotos tarda: si se corta, repetí el mismo pedido "
