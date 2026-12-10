@@ -37,7 +37,7 @@ const RUTAS_MCP = [
     /^personal$/,              // buscar_trabajador / crear_licitacion (solo salen id, nombre y tipo)
     /^personal\/[^/]+(\/(tipo|especialidad|telefono|sueldo|creado_por|creado|actualizado_por))?$/,       // registrar_trabajador (alta en Personal)
     /^operaciones_idem(\/|$)/,  // idempotencia de las operaciones (functions/operaciones)
-    /^compras_facturadas$/, /^ingresos$/, /^documentos_impuestos\/[0-9_a-]+$/,   // paquete_contador (functions/impuestos), solo lectura + caché
+    /^compras_facturadas$/, /^compras\/[A-Za-z0-9_-]+\/comprobante$/, /^ingresos$/, /^documentos_impuestos\/[0-9_a-]+$/,   // paquete_contador (functions/impuestos), solo lectura + caché
     /^envios_kay(\/|$)/, /^config\/envios_kay(\/|$)/, /^avisos_kay(\/|$)/, /^config\/kay_avisos$/,   // envíos de Kay (functions/envios)
 ];
 /** Storage: escribe y lee las del agente (adjuntos de las cotizaciones); las de los Requerimientos solo las LEE. */

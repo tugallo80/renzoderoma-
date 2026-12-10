@@ -17,7 +17,8 @@
  */
 const crypto = require("crypto");
 
-const RUTAS = [/^compras_facturadas$/, /^ingresos$/, /^documentos_impuestos\/[0-9_a-]+$/];
+const RUTAS = [/^compras_facturadas$/, /^ingresos$/, /^documentos_impuestos\/[0-9_a-]+$/,
+    /^compras\/[A-Za-z0-9_-]+\/comprobante$/];   // comprobante cargado en la compra y no copiado al crédito fiscal
 const ARCHIVOS = [/^documentos\/impuestos\/[0-9_a-]+\/[A-Za-z0-9_.-]+\.(pdf|xlsx)$/];
 const IMG_OK = /^https:\/\/(firebasestorage\.googleapis\.com|storage\.googleapis\.com)\//;
 const MAX_ARCHIVO = 40 * 1024 * 1024;
@@ -59,6 +60,14 @@ async function datos(almacen, ms) {
             nro: String(c.nro_factura || "").trim(), cuf: String(c.cuf || "").trim(), monto: r2(c.monto), concepto: String(c.descripcion || "").trim(),
             proyecto: c.proyecto ? String(c.proyecto) : "", origen: c.origen === "rendicion" ? "rendición" : (c.compra_id ? "compra" : "manual"), foto: c.comprobante || null }))
         .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.proveedor.localeCompare(b.proveedor));
+    // sin comprobante en el crédito fiscal: se busca en la compra misma (compras/{id}/comprobante: {ruta, url} o url)
+    await Promise.all(compras.filter((c) => !c.foto).map(async (c) => {
+        const cid = ((cf || {})[c.id] || {}).compra_id;
+        if (!cid || !/^[A-Za-z0-9_-]{1,64}$/.test(String(cid))) return;
+        const k = await almacen.leer(`compras/${cid}/comprobante`).catch(() => null);
+        const url = k && typeof k === "object" ? k.url : k;
+        if (typeof url === "string" && /^https:\/\//.test(url)) c.foto = url;
+    }));
     const ventas = Object.entries(ing || {}).filter(([, v]) => vigente(v) && v.is_facturado && en.has(mesDe(v.fecha)))
         .map(([id, v]) => ({ id, fecha: String(v.fecha).slice(0, 10), nit: String(v.nit || "").trim(), cliente: String(v.cliente_rs || "").trim(),
             nro: String(v.nro_factura || "").trim(), cuf: String(v.cuf || "").trim(), monto: r2(v.monto), proyecto: v.proyecto ? String(v.proyecto) : "",
@@ -391,7 +400,8 @@ async function paquete(almacen, b, deps = depsReales()) {
     const salida = { periodo: etiqueta, resumen: res, observaciones: d.observaciones.length ? d.observaciones : undefined };
     if (!d.compras.length && !d.ventas.length) return Object.assign(salida, { aviso: `No hay compras ni ventas facturadas en ${etiqueta}.` });
 
-    const previo = (await almacen.leer(`documentos_impuestos/${clave}`)) || {};
+    // forzar: se rearma aunque nada haya cambiado (la huella ya cambia sola con cualquier factura, compra, venta o adjunto)
+    const previo = b.forzar === true ? {} : ((await almacen.leer(`documentos_impuestos/${clave}`)) || {});
     const base = `Rubik_impuestos_${clave}`;
     const sub = async (nombre, buf, mime) => almacen.subirArchivo(`documentos/impuestos/${clave}/${nombre}`, buf, mime, { token: crypto.randomUUID() });
     const nuevo = {};
