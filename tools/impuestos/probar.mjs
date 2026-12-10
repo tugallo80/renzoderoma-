@@ -154,4 +154,26 @@ await prueba('conector: paquete_contador es de solo lectura (Kay la puede usar) 
     assert.match(vacio.aviso, /No hay compras ni ventas/);
 });
 
+await prueba('comprobante cargado en la compra (no copiado al crédito fiscal), adjunto nuevo y forzar', async () => {
+    const al = nuevo();
+    // como las facturas 86/87: el crédito fiscal sin comprobante, pero la compra lo tiene
+    al.datos.compras_facturadas.c9 = { nit: '3528402011', proveedor: 'Acero SRL', nro_factura: '86', cuf: 'C86', monto: 29390, fecha: '2026-11-29', comprobante: null, compra_id: 'k9' };
+    al.datos.compras = { k9: { comprobante: { ruta: 'compras/2026-11/k9.pdf', url: GRANDE } } };
+    const d = await IMP.datos(al, ['2026-11']);
+    assert.equal(d.compras.find((c) => c.id === 'c9').foto, GRANDE);
+    assert.ok(!d.observaciones.some((o) => /fact\. 86/.test(o.factura) && /Sin foto/.test(o.problema)));
+    const a = await IMP.paquete(al, { mes: '2026-11', incluir: 'pdf' }, deps);
+    assert.equal(a.pdf.facturas_pdf_originales, 3, 'la de la rendición, la grande y la 86: con sus páginas originales');
+    // se carga un adjunto que faltaba (c2): la huella cambia y se rearma
+    al.datos.compras_facturadas.c2.comprobante = FOTO;
+    const b = await IMP.paquete(al, { mes: '2026-11', incluir: 'pdf' }, deps);
+    assert.ok(!b.reutilizado); assert.notEqual(b.pdf.url, a.pdf.url);
+    // sin cambios se reutiliza; con forzar se rearma igual
+    assert.equal((await IMP.paquete(al, { mes: '2026-11', incluir: 'pdf' }, deps)).reutilizado, true);
+    const f = await IMP.paquete(al, { mes: '2026-11', incluir: 'pdf', forzar: true }, deps);
+    assert.ok(!f.reutilizado); assert.notEqual(f.pdf.url, b.pdf.url);
+    const def = H.definiciones().find((x) => x.name === 'paquete_contador');
+    assert.equal(def.inputSchema.properties.forzar.type, 'boolean');
+});
+
 console.log(`\n${ok}/${n} pruebas OK`);

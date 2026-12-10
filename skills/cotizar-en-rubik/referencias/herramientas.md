@@ -118,7 +118,7 @@ corregí y reintentá; si falta un dato, preguntalo.
   (subtotal − descuento); no hay otras opciones. SOLO si el dueño lo pidió. Devuelve los totales como la app.
 - **`cambiar_entrega`** `{cid, pid, entrega}` → la casilla "Entrega" (plazo "15 días hábiles" o fecha): sale en el PDF.
   Solo lo que dijo el dueño; `""` la borra. Se lee en `ver_presupuesto` (`entrega`).
-- **`paquete_contador`** `{mes: "AAAA-MM"} | {desde, hasta}` (hasta 12 meses), `incluir?: ambos|excel|pdf` → lo que pide el
+- **`paquete_contador`** `{mes: "AAAA-MM"} | {desde, hasta}` (hasta 12 meses), `incluir?: ambos|excel|pdf`, `forzar?: true` (lo rearma aunque nada haya cambiado) → lo que pide el
   contador para Impuestos: **Excel** del Registro de Compras y Ventas (Resumen, Compras_SIAT, Ventas_SIAT, Detalle con enlace a
   cada factura, Observaciones) y **PDF** con el resumen IVA/IT, un índice de todas las facturas con la página de cada una, los
   libros y las facturas (las que vinieron en PDF, con sus páginas originales; las que no se pudieron incluir, en observaciones). Devuelve totales,
