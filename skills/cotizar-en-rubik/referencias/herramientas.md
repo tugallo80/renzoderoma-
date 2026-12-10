@@ -124,8 +124,10 @@ corregí y reintentá; si falta un dato, preguntalo.
   libros y las facturas (las que vinieron en PDF, con sus páginas originales; las que no se pudieron incluir, en observaciones). Devuelve totales,
   observaciones (sin código de autorización, NIT incompleto, sin foto, repetidas) y los enlaces. No cambia datos. Contale las
   observaciones al dueño antes de que lo mande. Si tarda y se corta, repetí el mismo pedido.
-- **`generar_pdf_presupuesto`** `{cid, pid, modo?: normal|impuestos_por_item, version_id?}` → el PDF del cliente, igual al botón de la
-  app → `{nombre, url, bytes, paginas}` (enlace https de descarga; vale hasta que se genere otro PDF del proyecto).
+- **`generar_pdf_presupuesto`** `{cid, pid, modo?: normal|impuestos_por_item, version?: "v2"|"2"}` → el PDF del cliente, igual al
+  botón de la app → `{nombre, url, bytes, paginas, version}` (enlace https de descarga; vale hasta que se genere otro PDF del
+  proyecto). Sin `version`, la de trabajo; con `version`, el PDF de ESA versión SIN activarla ni cambiar totales (no hace
+  falta `activar_version` para sacar un PDF).
 
 ## Ejemplo corto
 
