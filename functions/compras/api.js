@@ -16,6 +16,8 @@
  *                     factura?: {nit, razon_social?, nro, cuf?, fecha?, monto?}, items?: [{material, cantidad, unidad?, precio}],
  *                     nota?, foto?: {datos_base64, mime?} (JPG/PNG/WEBP/PDF), pagado_con?: {medio, persona?}, origen?: {tipo, ref?},
  *                     items_referencia?: true (precios leídos de un recibo: no tienen que sumar exacto al total),
+ *                     version?: {id, nombre} (versión del presupuesto sobre la que se compra, solo con proyecto: queda en
+ *                     version_id / version_nombre de la compra y de su espejo en historial_compras),
  *                     categoria?: alquiler|mantenimiento|herramientas|servicios|insumos|equipamiento|otros (gasto de funcionamiento del taller, sin proyecto)}
  *                    → {id, repetida, proveedor_id, resumen}
  *   anular           {id, motivo} → {ok, id}
@@ -214,6 +216,9 @@ async function registrar(almacen, b, quienCrudo) {
         if (nombre == null) falla("No existe el proyecto.", 404);
         proyecto = { cid: b.cid, pid: b.pid, nombre: String(nombre).slice(0, 160) };
     }
+    // Versión del presupuesto (V2 – Aprobada…) a la que va la compra: solo con proyecto; si no viene, nada cambia.
+    const ver = proyecto && b.version && typeof b.version === "object" && ID.test(String(b.version.id || ""))
+        ? { id: String(b.version.id), nombre: texto(b.version.nombre, 80) || String(b.version.id).toUpperCase() } : null;
     const medio = b.pagado_con && MEDIOS.includes(b.pagado_con.medio) ? b.pagado_con.medio : null;
     const origenTipo = b.origen && ORIGENES.includes(b.origen.tipo) && b.origen.tipo !== "migrada" ? b.origen.tipo : "directa";
     const foto = leerFoto(b.foto);
@@ -264,6 +269,7 @@ async function registrar(almacen, b, quienCrudo) {
         registrado_por: quien, idempotencia: ki, creado: ahora, estado: "registrada",
         items_diferencia: itemsRef && items.length && Math.abs(suma - total) > TOLERANCIA_BS ? r2(total - suma) : null,
     };
+    if (ver) { compra.version_id = ver.id; compra.version_nombre = ver.nombre; }
 
     const m = {};
     m[`compras/${id}`] = compra;
@@ -307,6 +313,7 @@ async function registrar(almacen, b, quienCrudo) {
             proveedor: compra.proveedor_nombre, total, fecha: f, comprobante: comprobante ? comprobante.url : null,
             nota: compra.nota || (factura ? `Factura ${factura.nro}` : "Compra"), compra_id: id, registrado_por: quien.nombre || quien.rol,
         };
+        if (ver) Object.assign(m[`proyectos/${proyecto.cid}/${proyecto.pid}/historial_compras/${id}`], { version_id: ver.id, version_nombre: ver.nombre });
     }
     await almacen.actualizarVarios(m);
     if (proyecto) await aplicarGasto(almacen, id, compra, +1);

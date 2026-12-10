@@ -63,7 +63,7 @@ async function adjuntar3D(alm) {
 
 // ------------------------------------------------------------------ núcleo compartido
 prueba('las copias de functions/agente/compartido son idénticas al original', () => {
-    for (const f of ['agente-nucleo.js', 'agente-borrador.js', 'lector-3d.js']) {
+    for (const f of ['agente-nucleo.js', 'agente-borrador.js', 'lector-3d.js', 'versiones.js']) {
         assert.equal(readFileSync(`../../functions/agente/compartido/${f}`, 'utf8'), readFileSync(`../../public/js/${f}`, 'utf8'),
             `${f} desactualizado: correr "npm run sincronizar" en tools/agente`);
     }
@@ -509,6 +509,17 @@ prueba('borrador → ítems del presupuesto: id estable, origen "agente", capít
     assert.equal(it.pu, r.borrador.capitulos[0].items[0].pu);
     assert.equal(it.apu.mat[0].origen_q, 'pieza3d:A3D/p1,p2'); assert.equal(it.measures.length, 2); assert.equal(it.measures_modo, 'plancha');
     assert.equal(JSON.stringify(it).includes('undefined'), false);
+});
+
+prueba('borrador → presupuesto con version_id: capítulo e ítems quedan en esa versión; sin versión, como siempre', () => {
+    const r = B.aplicarOperaciones(null, [{ op: 'item_desde_3d', capitulo: 'Stand demo', adjunto: 'A3D', item3d: 'Mostrador demo', desc: 'Mostrador' }], ctxValid(), nuevoId);
+    const con = B.aItemsPresupuesto(r.borrador, { fecha: 1, version_id: 'v2' });
+    assert.ok(con.every((x) => x.version_id === 'v2'));
+    assert.ok(B.aItemsPresupuesto(r.borrador, { fecha: 1 }).every((x) => !('version_id' in x)));
+    // re-aplicar en la misma versión actualiza en su lugar, también el capítulo
+    const a = B.aplicarAlPresupuesto([], con);
+    const b = B.aplicarAlPresupuesto(a.data, B.aItemsPresupuesto(r.borrador, { fecha: 2, version_id: 'v2' }));
+    assert.equal(b.data.length, a.data.length); assert.ok(b.data.every((x) => x.version_id === 'v2'));
 });
 
 async function proyectoConBase(extra) {

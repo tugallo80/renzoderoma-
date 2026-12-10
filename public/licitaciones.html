@@ -7,7 +7,8 @@
     <script src="https://unpkg.com/@phosphor-icons/web" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
-    <script src="/js/pdf-licitacion.js?v=5"></script>
+    <script src="/js/pdf-licitacion.js?v=6"></script>
+    <script src="/js/versiones.js?v=1"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-database-compat.js"></script>
@@ -225,6 +226,7 @@
         <div class="modal-box">
             <i class="ph-bold ph-x" style="position:absolute; top:20px; right:20px; font-size:20px; cursor:pointer;" onclick="document.getElementById('mod-new-lic').style.display='none'"></i>
             <h3 style="margin-top:0;" id="tit-modal-lic">Crear Licitación</h3>
+            <div id="lic-version" style="display:none; margin:-6px 0 12px; font-size:11px; font-weight:800; color:var(--blue);"></div>
             
             <label class="inp-lbl" style="color:var(--blue);">1. Rubro / Tipo de Trabajo</label>
             <select id="lic-tipo" class="inp-std" onchange="loadWorkers()">
@@ -404,6 +406,46 @@
     function fMoney(num) { return parseFloat(num || 0).toLocaleString('es-BO', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
     function getValidObjects(obj) { if(!obj) return []; return Object.values(obj).filter(x => x != null && typeof x === 'object'); }
     function getValidKeys(obj) { if(!obj) return []; return Object.keys(obj).filter(k => obj[k] != null && typeof obj[k] === 'object'); }
+
+    // ── Versiones del presupuesto (/js/versiones.js): solo se licitan ítems de la VERSIÓN DE TRABAJO (la aprobada; si no
+    // hay, la activa). Los índices NO cambian (las tareas apuntan por originIdx): las filas de otras versiones quedan en null.
+    // Presupuesto sin versiones (viejo): todo igual que antes.
+    let _licVersion = null;              // { vid, nombre } de la versión de trabajo; null si el presupuesto no tiene versiones
+    let _licFilaVisible = () => true;    // ¿la fila n del presupuesto se puede listar/asignar?
+    async function itemsYVersion() {
+        const [iS, vS] = await Promise.all([
+            db.ref(`proyectos/${cid}/${pid}/presupuesto/items`).once('value'),
+            db.ref(`proyectos/${cid}/${pid}/presupuesto/versiones`).once('value'),
+        ]);
+        const items = iS.val() || [], versiones = vS.val();
+        if (!versiones || typeof versiones !== 'object' || typeof Versiones === 'undefined') return { items, t: null };
+        return { items, t: Versiones.enTrabajo({ items, versiones }) };
+    }
+    /** Ítems para elegir en una licitación. Al editar una vieja, sus propios ítems siguen visibles (para no perderlos al guardar). */
+    async function leerItemsTrabajo() {
+        const { items, t } = await itemsYVersion();
+        if (!t) { _licVersion = null; _licFilaVisible = () => true; mostrarVersionLic(); return items; }
+        const propios = new Set();
+        const ed = editingLicId && currentLics[editingLicId];
+        if (ed && ed.tareas) Object.values(ed.tareas).forEach(x => { if (x && x.originIdx != null && x.originIdx !== '') propios.add(String(x.originIdx)); });
+        _licVersion = t.version ? { vid: t.vid, nombre: Versiones.etiqueta(t.version) } : null;
+        _licFilaVisible = (n) => t.vids[n] === t.vid || propios.has(String(n));
+        mostrarVersionLic();
+        return Versiones.comoLista(items).map((x, n) => (x && _licFilaVisible(n)) ? x : null);
+    }
+    /** Solo los ítems de la versión de trabajo (para sumar costos). */
+    async function itemsSoloTrabajo() {
+        const { items, t } = await itemsYVersion();
+        if (!t) return items;
+        return Versiones.comoLista(items).map((x, n) => (x && t.vids[n] === t.vid) ? x : null);
+    }
+    function mostrarVersionLic() {
+        const el = document.getElementById('lic-version'); if (!el) return;
+        const ed = editingLicId && currentLics[editingLicId];
+        const nombre = (ed && ed.version_nombre) || (_licVersion && _licVersion.nombre) || '';
+        el.textContent = nombre ? 'Licitación sobre ' + nombre : '';
+        el.style.display = nombre ? 'block' : 'none';
+    }
     function isGraphicTarget(desc, unit) { let u = String(unit || '').toLowerCase().trim(); let d = String(desc || '').toLowerCase().trim(); if (/jornal|jornada|hr|hora/.test(u)) return false; if (/tornillo|accesorio|herramienta|rotulista|instalaci|montaje|tensado|clamp|tirafondo|perno|bisagra|soldador|tesador|soldadura|pintor|pintura|electrici|carpinter|plomero|albanil|albañil|mano.de.obra|logistica|logística|colgado|desmontaje|flete|transporte/.test(d)) return false; return (u.indexOf('m2') !== -1 || u.indexOf('mt2') !== -1 || /lona|vinil|adhesivo|impresi|banner|microperforado/.test(d)); }
 
     function showLoader(txt) { document.getElementById('loader-text').innerText = txt; document.getElementById('loader').style.display = 'flex'; }
@@ -560,12 +602,11 @@
     async function loadArtsForGraphicLic() {
         _licArtsData = {};
 
-        const [artsSnap, itemsSnap] = await Promise.all([
+        const [artsSnap, items] = await Promise.all([
             db.ref(`proyectos/${cid}/${pid}/artes_data`).once('value'),
-            db.ref(`proyectos/${cid}/${pid}/presupuesto/items`).once('value')
+            leerItemsTrabajo()   // solo la versión de trabajo (mismos índices)
         ]);
         const savedArts = artsSnap.val() || {};
-        const items     = itemsSnap.val() || {};
 
         console.log('[LIC] artes_data en Firebase:', savedArts);
         console.log('[LIC] items:', Object.keys(items).length);
@@ -576,6 +617,7 @@
 
         // ── 1. Cargar artes guardados desde produccion.html (artes_data) ──
         Object.keys(savedArts).forEach(idx => {
+            if (!_licFilaVisible(idx)) return;   // arte de un ítem de otra versión del presupuesto
             let saved = savedArts[idx];
             // Firebase convierte arrays a objetos {0:{...}, 1:{...}} — normalizar
             if (saved && !Array.isArray(saved) && typeof saved === 'object') {
@@ -604,6 +646,7 @@
         // ── 2. También fusionar artes en memoria (misma sesión) si los hay ──
         if (window._artsData && Object.keys(window._artsData).length > 0) {
             for (const idx in window._artsData) {
+                if (!_licFilaVisible(idx)) continue;
                 const memArts = (window._artsData[idx] || []).filter(a => a.id && !isLaborArte(a.nombre));
                 if (memArts.length === 0) continue;
                 const it = items[idx];
@@ -958,8 +1001,8 @@
             }
         });
 
-        db.ref(`proyectos/${cid}/${pid}/presupuesto/items`).once('value', snap => {
-            globalItems = snap.val() || []; let html = '';
+        leerItemsTrabajo().then(itemsTrabajo => {
+            globalItems = itemsTrabajo; let html = '';
             getValidKeys(globalItems).forEach(i => {
                 let it = globalItems[i]; if(!it || it.type === 'chapter') return;
                 let isAlreadyLicitado = assignedIndices.has(i.toString());
@@ -1231,8 +1274,7 @@ ${reqTxt}<div style="margin-top:4px;">${badgeMo}</div>
         document.getElementById('lic-items').innerHTML = '<div class="empty-msg"><div class="spinner" style="width:24px;height:24px;border-width:3px;margin:0 auto 8px;"></div>Cargando ítems de Producción...</div>';
 
         // Lee SOLO desde prod_apu — es la fuente de verdad configurada en Producción
-        const itemsSnap = await db.ref(`proyectos/${cid}/${pid}/presupuesto/items`).once('value');
-        globalItems = itemsSnap.val() || [];
+        globalItems = await leerItemsTrabajo();   // solo la versión de trabajo (mismos índices)
 
         // Índices ya asignados
         let assignedSet = new Set();
@@ -1726,6 +1768,8 @@ ${reqTxt}<div style="margin-top:4px;">${badgeMo}</div>
         }
         
         if(!oldLic) payload.fecha_envio = new Date().toISOString();
+        // versión del presupuesto sobre la que se licita (solo presupuestos con versiones; el servidor también la fija)
+        if (!oldLic && _licVersion) { payload.version_id = _licVersion.vid; payload.version_nombre = _licVersion.nombre; }
         // Período de planilla — siempre se guarda (permite cambiar en ediciones)
         payload.periodo = document.getElementById('lic-periodo').value || new Date().toISOString().substring(0, 7);
         // Prorrateo dos meses
@@ -1837,7 +1881,7 @@ ${reqTxt}<div style="margin-top:4px;">${badgeMo}</div>
                     <div class="lic-head">
                         <div class="lic-wk">
                             ${lic.worker_name || lic.worker_id}
-                            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px;">${badgeType}${saldoBadge}</div>
+                            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px;">${badgeType}${saldoBadge}${lic.version_nombre ? `<span style="font-size:9px;background:rgba(0,122,255,0.1);color:var(--blue);padding:3px 6px;border-radius:4px;font-weight:800;">Licitación sobre ${String(lic.version_nombre).replace(/[<>&"]/g, '')}</span>` : ''}</div>
                         </div>
                         <div style="display:flex;gap:6px;align-items:center;">
                             <button class="btn-del-lic" style="background:rgba(0,122,255,0.12);color:var(--blue);" onclick="exportarPropuestaPDF('${key}','general')" title="Propuesta General (resumen + descripción)"><i class="ph-bold ph-file-text"></i></button>
@@ -2116,8 +2160,7 @@ LICITACIONES ACTUALES DEL PROYECTO:
             });
 
             // 2. Costo materiales y MO desde prod_apu
-            const itemsSnap = await db.ref(`proyectos/${cid}/${pid}/presupuesto/items`).once('value');
-            const items = itemsSnap.val() || {};
+            const items = (await itemsSoloTrabajo()) || {};   // solo la versión de trabajo
             let costoMat = 0, costoMo = 0;
             let detalleLines = [];
 

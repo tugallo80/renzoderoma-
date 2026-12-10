@@ -22,6 +22,7 @@
     </script>
     <script src="/js/auth-guard.js?v=4"></script>
     <script src="/js/operaciones-api.js?v=4"></script>
+    <script src="/js/versiones.js?v=1"></script>
     <style>
         :root { --bg: #f4f4f7; --card: #fff; --text: #1a1a1a; --blue: #007aff; --green: #34c759; --red: #ff3b30; --orange: #ff9500; --gray: #8e8e93; --border: #d1d1d6; --sel: #e8f1ff; }
         @media (prefers-color-scheme: dark) { :root { --bg: #000; --card: #1c1c1e; --text: #fff; --border: #333; --sel: #0a2a4d; } }
@@ -153,7 +154,8 @@
                 const cliente = c.empresa || c.nombre || '(cliente borrado)';
                 Object.entries(lista).forEach(([pid, p]) => {
                     if (!p || typeof p !== 'object') return;
-                    const items = vals(p.presupuesto && p.presupuesto.items).filter((it) => it.type !== 'chapter' && it.activo !== false);
+                    // solo la versión de trabajo del presupuesto (aprobada, o la activa)
+                    const items = (p.presupuesto && p.presupuesto.items ? Versiones.enTrabajo(p.presupuesto).filas.map((f) => f.item) : []).filter((it) => it.type !== 'chapter' && it.activo !== false);
                     const subtotal = items.reduce((s, it) => s + num(it.cant) * num(it.pu), 0);
                     todos.push({
                         cid, pid, cliente,

@@ -7,6 +7,10 @@
  *     jsPDF, items,                        // ítems del presupuesto (proyectos/{cid}/{pid}/presupuesto/items)
  *     artsData,                            // artes por ítem; si falta, se arman con armarArtes(items, artes_data)
  *     proyecto, cliente, fecha, fechaCorta,
+ *     version,                             // opcional: texto ya armado ("Versión: V2 – Aprobada · 2026-12-10"); se imprime
+ *                                          //   en el encabezado solo si viene (presupuestos sin versiones: no se pasa)
+ *     filtro(n),                           // opcional: (índice) → true si la fila n entra (versión de trabajo). Las demás
+ *                                          //   filas se ignoran SIN reindexar (artsData sigue por índice real)
  *     cargarImagen(url),                   // → Promise<dataURL | null>
  *   }) → Promise<{doc, sufijo}>
  *   PdfProduccion.armarArtes(items, artesGuardadas) → artes por ítem: las guardadas (proyectos/…/artes_data) y, para el resto,
@@ -147,8 +151,17 @@
         return artsData;
     }
 
+    /** Deja solo las filas que pasan el filtro, en su misma posición (las demás quedan null: getValidKeys las saltea). */
+    function soloFilas(items, filtro) {
+        if (typeof filtro !== 'function' || !items) return items;
+        const fuera = {};
+        Object.keys(items).forEach(k => { fuera[k] = filtro(Number(k)) ? items[k] : null; });
+        return Array.isArray(items) ? Object.keys(items).map(k => fuera[k]) : fuera;
+    }
+
     function crear(ctx) {
-        const allItems = ctx.items || [];
+        const allItems = soloFilas(ctx.items || [], ctx.filtro);
+        const textoVersion = ctx.version ? String(ctx.version) : '';
         const artsData = ctx.artsData || armarArtes(allItems, ctx.artesGuardadas);
 
     async function exportPdfCompleto() {
@@ -166,6 +179,7 @@
             doc.setFontSize(10); doc.setFont(undefined,'normal');
             doc.text('Rubik Bolivia  ·  ' + pName, margin, 27);
             doc.text('Fecha: ' + fecha, pageW - margin, 27, { align:'right' });
+            if (textoVersion) { doc.setFontSize(9); doc.text(textoVersion, margin, 34); }
     
             let y = 50;
     
@@ -334,6 +348,7 @@
             doc.setFontSize(8); doc.setFont(undefined,'normal');
             doc.text('Proyecto: ' + pName + (soloConImagen ? '   [Solo artes con captura]' : ''), margin, 19);
             doc.text('Fecha: ' + fecha, pageW - margin, 19, { align:'right' });
+            if (textoVersion) { doc.setFontSize(7); doc.text(textoVersion, margin, 25); }
             y = 34;
     
             let totalM2Global = 0; let totalBsGlobal = 0;
@@ -519,6 +534,7 @@
             
             doc.setFontSize(22); doc.setFont(undefined, 'bold'); doc.text("PRODUCCIÓN TÉCNICA - RUBIK OS", margin, y + 10);
             doc.setFontSize(11); doc.setFont(undefined, 'normal'); doc.text(`PROYECTO: ${ctx.proyecto}`, margin, y + 20); doc.text(`FECHA DE EMISIÓN: ${ctx.fechaCorta || ctx.fecha}`, margin, y + 26);
+            if (textoVersion) doc.text(textoVersion.toUpperCase(), margin, y + 32);
             y += 40;
             
             const summaryRows = [];
@@ -701,7 +717,7 @@
         return g.exportPdfItems();
     }
 
-    const api = { generar, armarArtes, nombreArchivo, isGraphicTarget, calcArtM2 };
+    const api = { generar, armarArtes, nombreArchivo, isGraphicTarget, calcArtM2, soloFilas };
     global.PdfProduccion = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

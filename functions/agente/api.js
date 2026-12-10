@@ -10,6 +10,7 @@
 const N = require("./compartido/agente-nucleo.js");
 const { agregarUsuario, leerHistorial, effortVigente, tieneAdjuntos, claseAdjunto } = require("./historial");
 const B = require("./compartido/agente-borrador.js");
+const Versiones = require("./compartido/versiones.js");
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX = { pdf: 20 * 1024 * 1024, imagen: 5 * 1024 * 1024, medicion: 8 * 1024 * 1024 };
@@ -186,9 +187,15 @@ async function sembrarNormas(almacen) {
 
 /** Resumen compacto del presupuesto actual (nombres de ítems y totales, sin APU) para no duplicar y ubicar lo nuevo. */
 async function resumenPresupuesto(almacen, cid, pid) {
-    const items = await almacen.leer(`proyectos/${cid}/${pid}/presupuesto/items`).catch(() => null);
-    const lista = (Array.isArray(items) ? items : Object.values(items || {})).filter(Boolean);
+    const [items, versiones] = await Promise.all([
+        almacen.leer(`proyectos/${cid}/${pid}/presupuesto/items`).catch(() => null),
+        almacen.leer(`proyectos/${cid}/${pid}/presupuesto/versiones`).catch(() => null),
+    ]);
+    // solo la versión de trabajo (la aprobada, o la activa); sin versiones = todo, como siempre
+    const trabajo = Versiones.enTrabajo({ items, versiones });
+    const lista = trabajo.filas.map((f) => f.item).filter((x) => x && typeof x === "object");
     if (!lista.length) return null;
+    const ver = versiones && trabajo.version ? ` Versión de trabajo: ${Versiones.etiqueta(trabajo.version)} (las otras versiones no cuentan).` : "";
     const lineas = [];
     let total = 0;
     lista.slice(0, 150).forEach((x) => {
@@ -197,7 +204,7 @@ async function resumenPresupuesto(almacen, cid, pid) {
         total += pu * cant;
         lineas.push(`- ${String(x.desc || "(sin nombre)").slice(0, 70)} · ${cant} ${x.und || ""} · Bs ${(Math.round(pu * cant * 100) / 100)}${x.origen === "agente" ? " (del agente)" : ""}`);
     });
-    return `Presupuesto actual de este proyecto (${lista.filter((x) => x.type !== "chapter").length} ítems, Bs ${Math.round(total * 100) / 100} sin impuestos). Es otra conversación: no dupliques estos ítems; ubicá lo nuevo con respecto a ellos:\n` + lineas.join("\n");
+    return `Presupuesto actual de este proyecto (${lista.filter((x) => x.type !== "chapter").length} ítems, Bs ${Math.round(total * 100) / 100} sin impuestos).${ver} Es otra conversación: no dupliques estos ítems; ubicá lo nuevo con respecto a ellos:\n` + lineas.join("\n");
 }
 
 /**

@@ -23,6 +23,7 @@
     </script>
     <script src="/js/firecache.js?v=7"></script>
     <script src="/js/auth-guard.js?v=4"></script>
+    <script src="/js/versiones.js?v=1"></script>
 
     <style>
         :root { --bg: #f4f4f7; --card: #fff; --text: #1a1a1a; --blue: #007aff; --green: #34c759; --red: #ff3b30; --orange: #ff9500; --purple: #af52de; --gray: #8e8e93; --border: #d1d1d6; }
@@ -213,6 +214,7 @@
     let currentImgIndex = 0;
 
     let projectItems = {};
+    let _filaDeTrabajo = () => true; // versiones del presupuesto: solo la versión de trabajo (sin versiones: todas)
     window.itemUploadTarget = null; 
 
     // IA Globals
@@ -390,8 +392,13 @@
     }
 
     function cargarItemsDePresupuesto() {
-        db.ref(`proyectos/${cid}/${pid}/presupuesto/items`).once('value', snap => {
+        Promise.all([
+            db.ref(`proyectos/${cid}/${pid}/presupuesto/items`).once('value'),
+            db.ref(`proyectos/${cid}/${pid}/presupuesto/versiones`).once('value').catch(() => null),
+        ]).then(([snap, vSnap]) => {
             projectItems = snap.val() || {};
+            const versiones = vSnap && vSnap.val();
+            _filaDeTrabajo = (window.Versiones && versiones) ? Versiones.filtroTrabajo({ items: projectItems, versiones }) : () => true;
             if(currentTab === 'planos') renderPlanosEstructurados();
         });
     }
@@ -420,6 +427,7 @@
         Object.keys(projectItems).forEach(k => {
             const item = projectItems[k];
             if(!item) return;
+            if (!_filaDeTrabajo(Number(k))) return; // otra versión del presupuesto (no se reindexa)
             if (item.type === 'chapter') {
                 currentChapterKey = k;
                 chaptersMap[k] = { name: item.name || item.desc, items: [] };

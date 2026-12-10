@@ -11,6 +11,8 @@
  *     cargarImagen(url),           // → Promise<dataURL | null>
  *     dimensiones(dataURL),        // → Promise<{w, h}>
  *     logoUrl, artes               // logo de la portada; artes gráficas por ítem (solo la pantalla las tiene cargadas)
+ *     version                      // opcional: versión del presupuesto ("V2 – Aprobada"); si falta, se usa lic.version_nombre.
+ *                                  // Solo se imprime si existe ("Licitación sobre V2 – Aprobada" en el encabezado).
  *   }) → Promise<jsPDF>
  *   PdfLicitacion.nombreArchivo(pName, licKey, modo) → "propuesta_general_<proyecto>_<id>.pdf"
  */
@@ -94,6 +96,8 @@
         doc.text(tituloPortada, W / 2, 13, { align: 'center' });
         doc.setFontSize(9); doc.setFont('helvetica', 'normal');
         doc.text(cleanTxt(pName), W / 2, 21, { align: 'center' });
+        var versionTxt = cleanTxt(o.version || lic.version_nombre || '');
+        if (versionTxt) { doc.setFontSize(7.5); doc.text('Licitación sobre ' + versionTxt, W / 2, 26.5, { align: 'center' }); }
         doc.setTextColor(0, 0, 0);
         try { var logo = o.logoUrl ? await cargarImagen(o.logoUrl) : null; if (logo) doc.addImage(logo, 'PNG', W - mR - 22, 3, 24, 24); } catch (e) { /* sin logo */ }
         var yH = 38;

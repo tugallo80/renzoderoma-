@@ -43,6 +43,7 @@
         if (!firebase.apps.length) firebase.initializeApp(window._rubikFirebaseConfig);
     </script>
     <script src="/js/firecache.js?v=7"></script>
+    <script src="/js/versiones.js?v=1"></script>
 
     <style>
         /* ── Variables modo claro (default) ── */
@@ -1081,6 +1082,29 @@
     const storage = firebase.storage();
 
     let cid = null; let clientName = "Cliente"; let clientProjects = {}; let currentActivePid = null; let clientCatalog = {};
+
+    // Versiones del presupuesto: el cliente ve SOLO la versión de trabajo (aprobada, si no la activa) y su total.
+    // Los ítems quedan como array con su posición real (las filas de otras versiones en null) porque el cronograma
+    // (gantt/items/{índice}) apunta por posición; las tareas de ítems de otras versiones no se muestran.
+    // Presupuestos sin versiones: no se toca nada (igual que antes).
+    function _soloVersionTrabajo(p) {
+        if (!p || !p.presupuesto || !p.presupuesto.versiones || !p.presupuesto.items || !window.Versiones) return p;
+        const t = Versiones.enTrabajo(p.presupuesto);
+        const fuera = new Set();
+        t.vids.forEach((v, n) => { if (v != null && v !== t.vid) fuera.add(n); });
+        p.presupuesto.items = Versiones.comoLista(p.presupuesto.items).map((x, n) => (fuera.has(n) ? null : x));
+        p.presupuesto._version = t.version || null;
+        if (p.gantt && p.gantt.items) {
+            const g = Array.isArray(p.gantt.items) ? [] : {};
+            Object.keys(p.gantt.items).forEach(k => { if (!fuera.has(Number(k))) g[k] = p.gantt.items[k]; });
+            p.gantt.items = g;
+        }
+        return p;
+    }
+    function _versionHtml(p) {
+        const v = p && p.presupuesto && p.presupuesto._version;
+        return v ? `<div style="font-size:11px;font-weight:700;color:var(--gray);margin:0 4px 8px;">Versión: ${String(Versiones.etiqueta(v)).replace(/</g, '&lt;')}</div>` : '';
+    }
     let arrReqFiles = []; let arrReqItems = [];
 
     /* ═══════════════════════════════════════════════
@@ -1573,9 +1597,10 @@
 
         db.ref(`proyectos/${cid}`).on('value', snap => {
             clientProjects = snap.val() || {}; clientCatalog = {};
+            Object.values(clientProjects).forEach(_soloVersionTrabajo);
             Object.values(clientProjects).forEach(p => {
                 if(p.presupuesto && p.presupuesto.items) {
-                    Object.values(p.presupuesto.items).forEach(it => { if(it.type !== 'chapter' && it.desc && it.pu > 0) clientCatalog[it.desc] = it.pu; });
+                    Object.values(p.presupuesto.items).forEach(it => { if(it && it.type !== 'chapter' && it.desc && it.pu > 0) clientCatalog[it.desc] = it.pu; });
                 }
             });
 
@@ -2286,7 +2311,7 @@ Consulta actual del cliente: ${texto}`;
         const pItems = p.presupuesto && p.presupuesto.items ? (Array.isArray(p.presupuesto.items) ? p.presupuesto.items : Object.values(p.presupuesto.items)) : [];
         const extrasAprobados = p.extras ? Object.values(p.extras).filter(ex => ex.estado === 'aprobado') : [];
         if (!pItems.length && !extrasAprobados.length) { cont.innerHTML = '<div style="text-align:center;color:var(--gray);font-size:13px;padding:30px;font-weight:700;border:2px dashed var(--border);border-radius:16px;">No hay presupuesto generado.</div>'; return; }
-        let html = ''; let total = 0;
+        let html = _versionHtml(p); let total = 0;
         pItems.forEach(it => {
             if (!it) return;
             if (it.type === 'chapter') {
@@ -2780,9 +2805,10 @@ Solicitud: ${texto}`;
         if(!p.presupuesto || !p.presupuesto.items) { box.innerHTML = "<div class='empty-msg'>Presupuesto en evaluación de Costos.</div>"; return; }
         
         let subtotalItems = 0; let itemsValuados = 0;
-        let htmlItems = `<div class="generic-card" style="padding:10px 20px;">`; 
+        let htmlItems = _versionHtml(p) + `<div class="generic-card" style="padding:10px 20px;">`; 
         
         Object.values(p.presupuesto.items).forEach(it => {
+            if(!it) return;   // fila de otra versión
             if(it.type === 'chapter') { 
                 htmlItems += `<div style="background:var(--bg); padding:8px 12px; border-radius:8px; font-weight:900; font-size:11px; text-transform:uppercase; margin-top:15px; margin-bottom:5px; color:var(--blue);">${it.name}</div>`; 
             } else {
@@ -3136,7 +3162,7 @@ Solicitud: ${texto}`;
             } else {
                 let est = 0;
                 if(p.presupuesto && p.presupuesto.items) {
-                    Object.values(p.presupuesto.items).forEach(it => { if(it.type!=='chapter') est += (it.cant*it.pu); });
+                    Object.values(p.presupuesto.items).forEach(it => { if(it && it.type!=='chapter') est += (it.cant*it.pu); });
                     let desc = parseFloat(p.presupuesto.descuento)||0; 
                     est -= desc;
                     if(p.presupuesto.impuestos) est = est + (est*0.13) + (est*0.03);
@@ -3250,7 +3276,7 @@ Solicitud: ${texto}`;
         historialProyectos = [];
         snap.forEach(clientSnap => {
             clientSnap.forEach(projSnap => {
-                const p = projSnap.val();
+                const p = _soloVersionTrabajo(projSnap.val());
                 // Solo proyectos con presupuesto aprobado (tienen monto_cierre o estado produccion/entregado)
                 if (!p || !p.presupuesto || !p.presupuesto.items) return;
                 const precioFinal = p.monto_cierre || p.negociacion?.propuesta || p.presupuesto_estimado;

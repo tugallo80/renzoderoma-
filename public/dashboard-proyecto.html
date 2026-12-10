@@ -25,6 +25,7 @@
     <script src="/js/firecache.js?v=7"></script>
     <script src="/js/auth-guard.js?v=4"></script>
     <script src="/js/operaciones-api.js?v=4"></script>
+    <script src="/js/versiones.js?v=1"></script>
 
     <style>
         :root { --bg: #f4f4f7; --card: #fff; --text: #1a1a1a; --blue: #007aff; --green: #34c759; --red: #ff3b30; --orange: #ff9500; --gray: #8e8e93; --border: #d1d1d6; }
@@ -323,6 +324,10 @@
         });
     })();
 
+    // Versión de trabajo del presupuesto (la aprobada, o la activa): solo esas filas cuentan. Sin versiones = todas, como siempre.
+    function itemsTrabajo(ppto) { return (ppto && ppto.items) ? Versiones.enTrabajo(ppto).filas.map(f => f.item) : []; }
+    function versionTrabajoTxt(ppto) { if (!ppto || !ppto.versiones) return ''; const t = Versiones.enTrabajo(ppto); return t.version ? Versiones.encabezado(t.version) : ''; }
+
     function cargarDashboard() {
         // Leer tipo de proyecto para routing correcto
         db.ref(`proyectos/${cid}/${pid}/tipo`).once('value', snap => {
@@ -367,7 +372,7 @@
             let subtotalItems = 0; let desc = 0; let hasImp = false;
             let ppto = snaps[0].val();
             if(ppto) {
-                if(ppto.items) Object.values(ppto.items).forEach(it => { if(it.type !== 'chapter') subtotalItems += (it.cant * it.pu); });
+                itemsTrabajo(ppto).forEach(it => { if(it.type !== 'chapter') subtotalItems += (it.cant * it.pu); });
                 desc = parseFloat(ppto.descuento) || 0; hasImp = ppto.impuestos || false;
             }
             let baseImponible = subtotalItems - desc;
@@ -704,7 +709,7 @@
         doc.setFontSize(8.5); doc.setFont(undefined, 'normal'); doc.setTextColor(...C.gray);
         doc.text(`Cliente: ${clienteNom}`, ML, 31);
         doc.text(`Proyecto: ${proyectoNom}`, ML, 36.5);
-        doc.text(`Fecha: ${fechaHoy}`, ML, 42);
+        doc.text(`Fecha: ${fechaHoy}${versionTrabajoTxt(ppto) ? '   ·   ' + versionTrabajoTxt(ppto) : ''}`, ML, 42);
         doc.setTextColor(...C.dark);
 
         // ── Preparar filas e importes ────────────────────────────────────
@@ -715,7 +720,7 @@
         const descFijo = parseFloat(ppto.descuento) || 0;
 
         if (ppto.items) {
-            Object.values(ppto.items).forEach(item => {
+            itemsTrabajo(ppto).forEach(item => {
                 if (!item) return;
                 if (item.type === 'chapter') {
                     rows.push([{ content: (item.name || 'CAPÍTULO').toUpperCase(), colSpan: 4,
@@ -988,7 +993,7 @@
         doc.setFontSize(8.5); doc.setFont(undefined, 'normal'); doc.setTextColor(...C.gray);
         doc.text(`Cliente: ${clienteNom}`, ML, 31 + metaOff);
         doc.text(`Proyecto: ${proyectoNom}`, ML, 36.5 + metaOff);
-        doc.text(`Fecha: ${fechaHoy}`, ML, 42 + metaOff);
+        doc.text(`Fecha: ${fechaHoy}${versionTrabajoTxt(ppto) ? '   ·   ' + versionTrabajoTxt(ppto) : ''}`, ML, 42 + metaOff);
         doc.setTextColor(...C.dark);
 
         // ── Calcular totales ──────────────────────────────────────────────
@@ -996,7 +1001,7 @@
         let subtotalItems = 0;
 
         if (ppto.items) {
-            Object.values(ppto.items).forEach(item => {
+            itemsTrabajo(ppto).forEach(item => {
                 if (!item || item.type === 'chapter') return;
                 if (item.activo === false) return;
                 const cant = parseFloat(item.cant || 0);
@@ -1224,7 +1229,7 @@
             const pagosObj = pagosSnap.val() ? Object.values(pagosSnap.val()) : [];
             const montoCierreDB = parseFloat(cierreSnap.val()) || 0;
             let subtotal = 0;
-            if (ppto.items) Object.values(ppto.items).forEach(it => { if(it && it.type !== 'chapter') subtotal += (parseFloat(it.cant||0) * parseFloat(it.pu||0)); });
+            itemsTrabajo(ppto).forEach(it => { if(it && it.type !== 'chapter') subtotal += (parseFloat(it.cant||0) * parseFloat(it.pu||0)); });
             const base = subtotal - (parseFloat(ppto.descuento) || 0);
             const totalFinal = montoCierreDB > 0 ? montoCierreDB : (ppto.impuestos ? base*1.16 : base);
             let totalPagado = 0; pagosObj.forEach(p => totalPagado += parseFloat(p.monto||0));
@@ -1609,7 +1614,7 @@
 
                     // Calcular financiero
                     let ventaBase = 0, gastoLic = 0, totalPagadoCliente = 0;
-                    if(p.presupuesto?.items) Object.values(p.presupuesto.items).forEach(it => { if(it.type !== 'chapter') ventaBase += (parseFloat(it.cant||1) * parseFloat(it.pu||0)); });
+                    itemsTrabajo(p.presupuesto).forEach(it => { if(it.type !== 'chapter') ventaBase += (parseFloat(it.cant||1) * parseFloat(it.pu||0)); });
                     if(p.licitaciones) Object.values(p.licitaciones).forEach(l => {
                         const monto = parseFloat(l.precio_propuesto||0);
                         let pagado = 0; if(l.pagos) Object.values(l.pagos).forEach(pg => pagado += parseFloat(pg.monto||0));
@@ -1621,7 +1626,8 @@
                     // APU completo de cada ítem
                     const itemsDetalle = {};
                     if(p.presupuesto?.items) {
-                        Object.entries(p.presupuesto.items).forEach(([idx, it]) => {
+                        // solo la versión de trabajo; la clave sigue siendo la posición real del ítem
+                        Versiones.enTrabajo(p.presupuesto).filas.forEach(({ n: idx, item: it }) => {
                             if(it.type === 'chapter') return;
                             itemsDetalle[idx] = {
                                 desc: it.desc, cant: it.cant, und: it.und, pu: it.pu,
@@ -1658,6 +1664,7 @@
                         estado: p.estado,
                         cliente_id: currentCid,
                         descripcion: p.descripcion || '',
+                        version_presupuesto: versionTrabajoTxt(p.presupuesto) || undefined,
                         financiero: {
                             venta_base: ventaBase,
                             monto_cierre: p.monto_cierre || ventaBase,

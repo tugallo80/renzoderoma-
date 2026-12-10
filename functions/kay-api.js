@@ -297,15 +297,21 @@ async function detalleProyecto(params) {
     const { cid, pid } = params;
     if (!ID_RTDB.test(String(cid || "")) || !ID_RTDB.test(String(pid || ""))) throw new Error("cid/pid inválidos");
     const base = `proyectos/${cid}/${pid}`;
-    const [simple, cliente, pres, gantt, pagos] = await Promise.all([
+    const [simple, cliente, pres, versiones, gantt, pagos] = await Promise.all([
         conector().then(({ almacen }) => almacen.leer(base)).then((v) => v || {}),
         nombreCliente(cid),
         leerRest(`${base}/presupuesto/items`, false).catch(() => null),
+        leerRest(`${base}/presupuesto/versiones`, false).catch(() => null),
         leerRest(`${base}/gantt`, false).catch(() => null),
         leerRest(`${base}/pagos`, false).catch(() => null),
     ]);
     if (typeof simple.nombre !== "string") throw new Error("no existe ese proyecto");
-    const items = listaDe(pres);
+    // Solo la versión de trabajo del presupuesto (aprobada, o la activa; sin versiones = todo, como siempre).
+    // posiciones: los ítems por su índice real en presupuesto/items (el cronograma apunta por índice).
+    const Versiones = require("./agente/compartido/versiones.js");
+    const posiciones = Versiones.comoLista(pres);
+    const trabajo = Versiones.enTrabajo({ items: posiciones, versiones });
+    const items = trabajo.filas.map((f) => f.item).filter((x) => x && typeof x === "object");
     let total = 0;
     let nItems = 0;
     const capitulos = [];
@@ -320,7 +326,8 @@ async function detalleProyecto(params) {
     Object.keys(gItems).forEach((idx) => {
         const g = gItems[idx];
         if (!g || !g.subtasks) return;
-        const it = items[Number(idx)];
+        const it = posiciones[Number(idx)];
+        if (it && trabajo.vids[Number(idx)] !== trabajo.vid) return;   // tarea de un ítem de otra versión
         Object.values(g.subtasks).forEach((t) => {
             if (!t) return;
             tareas.push({
@@ -343,7 +350,8 @@ async function detalleProyecto(params) {
         cliente, nombre: simple.nombre, estado: simple.estado || "planificacion",
         fecha: typeof simple.fecha_creacion === "string" ? simple.fecha_creacion.slice(0, 10) : null,
         inicio: typeof simple.fecha_inicio === "string" ? simple.fecha_inicio.slice(0, 10) : null,
-        presupuesto: { items: nItems, total_bs: r2(total), capitulos: capitulos.slice(0, 15) },
+        presupuesto: { items: nItems, total_bs: r2(total), capitulos: capitulos.slice(0, 15),
+            ...(versiones && trabajo.version ? { version: Versiones.etiqueta(trabajo.version) } : {}) },
         monto_cierre_bs: num(simple.monto_cierre), gasto_total_bs: num(simple.gasto_total),
         cobrado_bs: r2(listaPagos.reduce((a, p) => a + p.monto, 0)), ultimos_pagos: listaPagos.slice(0, 3),
         cronograma: { tareas: tareas.length, avance_promedio: avance, atrasadas, proximas },

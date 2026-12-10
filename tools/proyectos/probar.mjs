@@ -138,4 +138,20 @@ await prueba('cambiar_monto_cierre: fija, reintento no repite, quitar vuelve al 
     assert.equal(q.status, 200); assert.equal(alm.datos.proyectos.cliA.proyA.monto_cierre ?? null, null);
 });
 
-console.log(`\n${ok}/6 pruebas OK`);
+await prueba('venta: solo la versión de trabajo del presupuesto (sin versiones, igual que siempre)', async () => {
+    const items = [
+        { type: 'chapter', name: 'STAND' }, { desc: 'Panel', cant: 2, pu: 100 },
+        { type: 'chapter', name: 'STAND', version_id: 'v2' }, { desc: 'Panel', cant: 3, pu: 100, version_id: 'v2' }, { desc: 'Luz', cant: 1, pu: 50, version_id: 'v2', activo: false },
+    ];
+    // sin versiones: V1 virtual → suma solo las filas de v1 (los viejos no tienen filas v2: todo suma igual que antes)
+    assert.equal(F.venta({ presupuesto: { items: [items[0], items[1]] } }).subtotal, 200);
+    assert.equal(F.venta({ presupuesto: { items: [items[0], items[1]] } }).version, undefined, 'sin versiones no se informa versión');
+    const versiones = { v1: { nombre: 'V1 – Original', estado: 'archivada' }, v2: { nombre: 'V2 – Aprobada', estado: 'aprobada' } };
+    const v = F.venta({ presupuesto: { items, versiones } });
+    assert.equal(v.subtotal, 300, 'solo la V2 aprobada, sin el ítem apagado');
+    assert.deepEqual(v.version, { id: 'v2', nombre: 'V2 – Aprobada' });
+    const act = F.venta({ presupuesto: { items, versiones: { v1: { nombre: 'V1', estado: 'activa' }, v2: { nombre: 'V2', estado: 'borrador' } } } });
+    assert.equal(act.subtotal, 200, 'sin aprobada, la activa');
+});
+
+console.log(`\n${ok}/7 pruebas OK`);

@@ -19,11 +19,15 @@ const num = (x) => { const n = typeof x === "string" ? parseFloat(x.replace(",",
 const valores = (o) => (o && typeof o === "object" ? Object.values(o) : []).filter((x) => x && typeof x === "object");
 const sumar = (lista, f) => r2(lista.reduce((s, x) => s + num(f(x)), 0));
 const norm = (t) => String(t || "").trim().toLowerCase();
+const Versiones = require("../agente/compartido/versiones.js");
 
 /** Venta del proyecto (igual que el panel): monto de cierre o presupuesto con descuento e impuestos, + extras aprobados. */
 function venta(p) {
     const pres = p && p.presupuesto, extras = p && p.extras, cierre = p && p.monto_cierre;
-    const items = valores(pres && pres.items).filter((it) => it.type !== "chapter" && it.activo !== false);   // el ojo apagado no suma (como presupuesto.html)
+    // solo la versión de trabajo del presupuesto (aprobada, o la activa; sin versiones = todo, como siempre)
+    const trabajo = pres && pres.items ? Versiones.enTrabajo(pres) : null;
+    const items = valores(trabajo ? trabajo.filas.map((f) => f.item) : [])
+        .filter((it) => it.type !== "chapter" && it.activo !== false);   // el ojo apagado no suma (como presupuesto.html)
     const subtotal = sumar(items, (it) => num(it.cant) * num(it.pu));
     const descuento = r2(pres && pres.descuento);
     const baseImp = r2(subtotal - descuento);
@@ -31,7 +35,9 @@ function venta(p) {
     const presupuesto = r2(baseImp + impuestos);
     const extrasCliente = sumar(valores(extras).filter((e) => e.estado === "aprobado"), (e) => e.precio);
     const final = r2((num(cierre) > 0 ? num(cierre) : presupuesto) + extrasCliente);
-    return { presupuesto, subtotal, descuento, impuestos, monto_cierre: num(cierre) > 0 ? r2(cierre) : null, extras_cliente: extrasCliente, final };
+    const out = { presupuesto, subtotal, descuento, impuestos, monto_cierre: num(cierre) > 0 ? r2(cierre) : null, extras_cliente: extrasCliente, final };
+    if (pres && pres.versiones && trabajo && trabajo.version) out.version = { id: trabajo.vid, nombre: Versiones.etiqueta(trabajo.version) };
+    return out;
 }
 
 /** Nodos que lee (para crearAlmacen). */

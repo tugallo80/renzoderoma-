@@ -593,7 +593,9 @@
         b.capitulos.forEach(function (c) {
             var listos = c.items.filter(function (it) { return !supuestosPendientes(it); });
             if (!listos.length) return;
-            if (opciones.capitulos !== false) salida.push({ type: 'chapter', name: String(c.nombre).toUpperCase(), collapsed: false, id: c.id, origen: 'agente' });
+            // versión del presupuesto donde entra (la de la conversación; public/js/versiones.js)
+            var vid = opciones.version_id ? String(opciones.version_id) : null;
+            if (opciones.capitulos !== false) salida.push(Object.assign({ type: 'chapter', name: String(c.nombre).toUpperCase(), collapsed: false, id: c.id, origen: 'agente' }, vid ? { version_id: vid } : {}));
             listos.forEach(function (it) {
                 var limpia = function (f) {
                     var x = { d: f.d, u: f.u, q: f.q, p: f.p, origen: 'agente', origen_q: f.origen_q || null, origen_p: f.origen_p || null };
@@ -605,6 +607,7 @@
                     apu: { mat: it.apu.mat.map(limpia), mo: it.apu.mo.map(limpia), eq: it.apu.eq.map(limpia), sub: it.apu.sub.map(limpia), cs: rc.cs, ind: rc.ind, util: rc.util },
                     agente: { conv: opciones.conv || 'principal', condicion: it.condicion || null, grupo: it.grupo || null, version: b.version, cant_origen: it.cant_origen || null, desde3d: it.desde3d || null, filas_a_revisar: it.marcadas || 0, aplicado: opciones.fecha || null }
                 };
+                if (vid) item.version_id = vid;
                 if (it.signo === 'negativo') { item.apu.signo = -1; item.signo = 'negativo'; }
                 item.pu = L.calcPu(item.apu);
                 var es = errorSigno({ signo: it.signo, total: item.pu });
@@ -657,7 +660,7 @@
         items.forEach(function (it) {
             if (it.id && porId[it.id] != null) {
                 var viejo = salida[porId[it.id]];
-                if (it.type === 'chapter') { salida[porId[it.id]] = Object.assign({}, viejo, { name: it.name }); return; }
+                if (it.type === 'chapter') { salida[porId[it.id]] = Object.assign({}, viejo, { name: it.name }, it.version_id ? { version_id: it.version_id } : {}); return; }
                 // se conserva lo que el presupuesto le agregó al ítem (fotos, notas de licitación, etc.)
                 salida[porId[it.id]] = Object.assign({}, viejo, it, it.type === 'item' ? unirImagenes(viejo, it) : {});
                 if (it.type === 'item' && !it.signo) delete salida[porId[it.id]].signo;   // dejó de ser crédito

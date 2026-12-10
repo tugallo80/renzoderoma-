@@ -50,6 +50,7 @@ async function cargarMedicion(ctx, id) {
 // ---------------------------------------------------------------- contexto para validar orígenes
 const NODOS = ["materiales", "mano_obra", "oficios", "rendimientos", "equivalencias_vw"];
 const { norm, resolverClave } = require("./claves");
+const Versiones = require("./compartido/versiones.js");
 
 async function base(ctx) {
     if (!ctx._base) {
@@ -60,8 +61,12 @@ async function base(ctx) {
 }
 
 async function recargosPresupuesto(ctx) {
-    const items = await ctx.almacen.leer(`proyectos/${ctx.cid}/${ctx.pid}/presupuesto/items`);
-    const lista = Array.isArray(items) ? items : Object.values(items || {});
+    const [items, versiones] = await Promise.all([
+        ctx.almacen.leer(`proyectos/${ctx.cid}/${ctx.pid}/presupuesto/items`),
+        ctx.almacen.leer(`proyectos/${ctx.cid}/${ctx.pid}/presupuesto/versiones`).catch(() => null),
+    ]);
+    // recargos de la versión de trabajo (la aprobada, o la activa); sin versiones = todo el presupuesto, como siempre
+    const lista = Versiones.enTrabajo({ items, versiones }).filas.map((f) => f.item);
     for (let i = lista.length - 1; i >= 0; i--) {
         const a = lista[i] && lista[i].apu;
         if (a && (a.util != null || a.ind != null || a.cs != null)) {

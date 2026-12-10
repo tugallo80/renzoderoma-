@@ -77,12 +77,23 @@ corregí y reintentá; si falta un dato, preguntalo.
   - `quitar {item} | {item, tipo, fila} | {capitulo}`
   - `recargos {cs, ind, util, origen}` — **solo si el dueño da los porcentajes**.
 - **`ver_borrador`** `{cid, pid, conv, items?}` → totales, avisos; con `items` (ids), sus filas y características.
-- **`nueva_version`** `{cid, pid, conv, titulo, renombrar_capitulos?}` → copia el borrador de `conv` a una conversación nueva
-  (ej. "Versión 2 – económica") con ids nuevos: al aplicarla, sus ítems entran **aparte** y la versión anterior queda intacta.
-  Los capítulos se renombran con el título. Devuelve la `conv` nueva: usala en el resto del chat.
+- **`nueva_version`** `{cid, pid, conv, titulo, nota?}` → crea una **versión** nueva del presupuesto (ej. "V2 – económica"):
+  copia la versión de trabajo entera como **borrador** (no suma ni sale en el PDF) y abre una conversación nueva con el
+  borrador copiado (mismos ids que las filas copiadas). Devuelve la `conv` nueva: usala en el resto del chat. Los capítulos
+  no se renombran.
 - **`aplicar_al_presupuesto`** `{cid, pid, conv, confirmacion: "dueño:<id>", con_capitulos?}` → misma lógica del botón de la
   app: lo nuevo al final, lo ya aplicado se actualiza en su lugar sin reordenar (las licitaciones apuntan por posición),
   alternativas y "por confirmar" apagadas, supuestos sin confirmar no pasan. Deja una copia en `/respaldos_agente`.
+  Con versiones, entra en la versión de esa conversación (la de `nueva_version`) o, si no tiene, en la de trabajo.
+- **Versiones del presupuesto**: `ver_presupuesto` y `listar_proyectos` muestran cada versión (borrador, activa, aprobada,
+  archivada) con su total. Suma, PDF, cliente, licitaciones, producción, compras y cronograma usan la **de trabajo**: la
+  aprobada o, si no hay, la activa. `ver_presupuesto {version: <id>|"todas"}` muestra otra.
+- **`activar_version`** `{cid, pid, conv, version_id, confirmacion: "dueño:<id>"}` → esa versión pasa a sumar (las otras quedan
+  guardadas y apagadas). No se puede si ya hay una aprobada. Con respaldo previo.
+- **`aprobar_version`** `{cid, pid, conv, version_id, confirmacion: "dueño:<id>", confirmado?}` → la aprueba y archiva las
+  demás (no se borran). Si hay licitaciones, compras, cronograma o producción sobre la versión anterior, devuelve
+  `requiere_confirmacion` con la lista y no cambia nada: mostrásela al dueño y, con su sí, repetí con `confirmado: true`
+  (quedan marcadas con su versión original). Con respaldo previo.
 - **`proponer_apagar_items`** `{cid, pid, items[], accion?: apagar|prender, motivo}` → paso 1: no cambia nada, guarda una
   **propuesta** con la lista exacta y devuelve su id. Apagar = el ojo del presupuesto: no suma ni sale en el PDF, **no se borra**.
 - **`confirmar_propuesta`** `{cid, pid, conv, propuesta, confirmacion: "dueño:<id>"}` → paso 2: solo con la respuesta del dueño
@@ -107,7 +118,7 @@ corregí y reintentá; si falta un dato, preguntalo.
   (subtotal − descuento); no hay otras opciones. SOLO si el dueño lo pidió. Devuelve los totales como la app.
 - **`cambiar_entrega`** `{cid, pid, entrega}` → la casilla "Entrega" (plazo "15 días hábiles" o fecha): sale en el PDF.
   Solo lo que dijo el dueño; `""` la borra. Se lee en `ver_presupuesto` (`entrega`).
-- **`generar_pdf_presupuesto`** `{cid, pid, modo?: normal|impuestos_por_item}` → el PDF del cliente, igual al botón de la
+- **`generar_pdf_presupuesto`** `{cid, pid, modo?: normal|impuestos_por_item, version_id?}` → el PDF del cliente, igual al botón de la
   app → `{nombre, url, bytes, paginas}` (enlace https de descarga; vale hasta que se genere otro PDF del proyecto).
 
 ## Ejemplo corto

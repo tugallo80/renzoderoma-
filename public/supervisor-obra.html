@@ -23,6 +23,7 @@
     </script>
     <script src="/js/firecache.js?v=7"></script>
     <script src="/js/auth-guard.js?v=4"></script>
+    <script src="/js/versiones.js?v=1"></script>
 
     <style>
         :root { --bg: #f2f2f7; --card: #ffffff; --text: #1c1c1e; --blue: #007aff; --green: #34c759; --orange: #ff9500; --red: #ff3b30; --purple: #af52de; --gray: #8e8e93; --border: #e5e5ea; }
@@ -216,6 +217,7 @@
     }
 
     let pItems = [];
+    let pFueraVersion = new Set();   // índices del presupuesto que son de otra versión (no la de trabajo)
     let gItems = [];
     let currentGanttTarget = null;
     let currentPhotoDeleteTarget = null;
@@ -262,7 +264,16 @@
 
             document.getElementById('h-pro').innerText = p.nombre;
             
-            pItems = (p.presupuesto && p.presupuesto.items) ? p.presupuesto.items : [];
+            // Versiones del presupuesto: solo la versión de trabajo (aprobada, si no la activa). Las filas de otras versiones
+            // quedan en null para no mover los índices (gantt/items/{índice} apunta por posición).
+            const presSup = p.presupuesto || {};
+            const enVersionSup = Versiones.filtroTrabajo(presSup);
+            const tSup = Versiones.enTrabajo(presSup);
+            window._versionTrabajo = presSup.versiones && tSup.version ? { id: tSup.vid, nombre: tSup.version.nombre } : null;
+            const filasSup = Versiones.comoLista(presSup.items);
+            pFueraVersion = new Set();
+            filasSup.forEach((x, n) => { if (x && !enVersionSup(n)) pFueraVersion.add(n); });
+            pItems = filasSup.map((x, n) => (pFueraVersion.has(n) ? null : x));
             gItems = (p.gantt && p.gantt.items) ? p.gantt.items : [];
 
             renderGantt();
@@ -526,6 +537,7 @@
             auditado: false, 
             timestamp: Date.now()
         };
+        if (window._versionTrabajo) { payload.version_id = window._versionTrabajo.id; payload.version_nombre = window._versionTrabajo.nombre; }
 
         db.ref(`caja_chica/${wid}/gastos`).push(payload).then(() => {
             document.getElementById(inputId).value = '';
@@ -1170,8 +1182,8 @@
         let contextData = "Cargando datos...";
         if(p) {
             let disenos = [], produccion = [], gantt = [], compras = [];
-            if(p.presupuesto && p.presupuesto.items) {
-                p.presupuesto.items.forEach(it => {
+            if(pItems.length) {
+                pItems.forEach(it => {   // solo la versión de trabajo
                     if(!it || it.type === 'chapter') return;
                     let imgs = [];
                     if(it.img) imgs.push(it.img);
@@ -1186,8 +1198,8 @@
                 });
             }
             if(p.gantt && p.gantt.items) {
-                p.gantt.items.forEach((it) => {
-                    if(it && it.subtasks) {
+                p.gantt.items.forEach((it, gi) => {
+                    if(it && it.subtasks && !pFueraVersion.has(gi)) {   // tareas de ítems de otras versiones: no
                         Object.values(it.subtasks).forEach(sub => {
                             gantt.push({ tarea: sub.name, inicio: sub.start, fin: sub.end, avance: (sub.progress||0)+"%", responsable: sub.worker || "Sin asignar" });
                         });

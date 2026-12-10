@@ -18,10 +18,13 @@ const r2 = (x) => Math.round((Number(x) || 0) * 100) / 100;
 const num = (v) => Math.round((parseFloat(String(v).replace(",", ".")) || 0) * 100) / 100;
 const lista = (x) => (Array.isArray(x) ? x : Object.keys(x || {}).sort((a, b) => Number(a) - Number(b)).map((k) => x[k])).filter(Boolean);
 
+const Versiones = require("../agente/compartido/versiones.js");
+
 /** calcGlobal() de presupuesto.html: subtotal de los ítems prendidos, descuento en %, IVA e IT sobre la base. */
 function totales(pres, impuestos) {
     let subtotal = 0;
-    lista(pres.items).forEach((i) => { if (i.type !== "chapter" && i.activo !== false) subtotal += num(i.cant) * num(i.pu); });
+    // solo la versión de trabajo (aprobada, o la activa): presupuesto_total es el total de esa versión. Sin versiones = todo.
+    lista(Versiones.enTrabajo(pres).filas.map((f) => f.item)).forEach((i) => { if (i.type !== "chapter" && i.activo !== false) subtotal += num(i.cant) * num(i.pu); });
     const pct = parseFloat(pres.descuento_pct) || 0;
     const descuento = Math.round(subtotal * pct / 100 * 100) / 100;
     const base = subtotal - descuento;
@@ -105,10 +108,11 @@ module.exports = function crear({ falla, proyecto, acotar }) {
             def: {
                 name: "generar_pdf_presupuesto",
                 title: "PDF del presupuesto",
-                description: "Genera el PDF del presupuesto para el cliente con el MISMO formato que el botón de la app (logo, ítems prendidos, imágenes, condiciones con forma de pago, validez y entrega, anexo de imágenes) y devuelve un enlace https de descarga y el nombre del archivo, para mandarlo (por ejemplo, por WhatsApp). modo impuestos_por_item: cada ítem con su precio con IVA/IT incluido. El enlace deja de valer al generar otro PDF del mismo proyecto.",
+                description: "Genera el PDF del presupuesto para el cliente con el MISMO formato que el botón de la app (logo, ítems prendidos, imágenes, condiciones con forma de pago, validez y entrega, anexo de imágenes) y devuelve un enlace https de descarga y el nombre del archivo, para mandarlo (por ejemplo, por WhatsApp). modo impuestos_por_item: cada ítem con su precio con IVA/IT incluido. Si el presupuesto tiene versiones, sale la versión de trabajo (la aprobada; si no, la activa), con la versión en el nombre del archivo y en el encabezado; version_id para sacar otra. El enlace deja de valer al generar otro PDF del mismo proyecto.",
                 inputSchema: { type: "object", properties: {
                     cid: P_CID, pid: P_PID,
                     modo: { type: "string", enum: ["normal", "impuestos_por_item"], description: "Por defecto normal." },
+                    version_id: { type: "string", description: "Opcional: versión del presupuesto (por defecto la de trabajo)." },
                 }, required: ["cid", "pid"] },
                 annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
             },
@@ -117,13 +121,13 @@ module.exports = function crear({ falla, proyecto, acotar }) {
                 const D = require("../documentos");
                 const modo = e.modo === "impuestos_por_item" ? "impuestos_por_item" : "normal";
                 let r;
-                try { r = await D.TIPOS.cotizacion(acotar(almacen, D.RUTAS), { cid: e.cid, pid: e.pid, modo }); }
+                try { r = await D.TIPOS.cotizacion(acotar(almacen, D.RUTAS), { cid: e.cid, pid: e.pid, modo, version_id: e.version_id || undefined }); }
                 catch (err) { if (err && err.status) falla(err.message); throw err; }
                 const buf = Buffer.from(r.doc.output("arraybuffer"));
                 if (buf.length > MAX_PDF) falla(`el PDF pesa ${(buf.length / 1048576).toFixed(1)} MB (máximo 10 MB): revisá las imágenes de los ítems`);
                 const url = await almacen.subirArchivo(`documentos/${e.cid}/${e.pid}/${r.nombre}`, buf, "application/pdf", { token: crypto.randomUUID() });
                 console.log("[rubikMcp] generar_pdf_presupuesto", JSON.stringify({ pid: e.pid, modo, kb: Math.round(buf.length / 1024) }));
-                return { ok: true, nombre: r.nombre, url, mime: "application/pdf", bytes: buf.length, paginas: r.doc.getNumberOfPages(), modo };
+                return { ok: true, nombre: r.nombre, url, mime: "application/pdf", bytes: buf.length, paginas: r.doc.getNumberOfPages(), modo, version: r.version || undefined };
             },
         },
     ];

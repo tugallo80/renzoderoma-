@@ -26,11 +26,15 @@
  *   anular_pago          {lid, pago, motivo}
  *   agregar_extra        {lid, monto, descripcion, fecha?}
  *   anular               {lid, motivo}                  → la quita (de la obra y del trabajador); la copia queda en el historial
+ * Versiones del presupuesto (public/js/versiones.js): solo se licitan ítems de la VERSIÓN DE TRABAJO (la aprobada; si no hay,
+ * la activa). Una licitación nueva guarda version_id y version_nombre (solo si el presupuesto tiene versiones: en los viejos,
+ * sin versiones, nada cambia). Las licitaciones viejas sin version_id quedan igual.
  * gasto_total NO se toca: las licitaciones nunca se le sumaban (el dashboard las cuenta aparte), así que anular ya no
  * le resta (antes lo hacía y dejaba el gasto del proyecto por debajo del real).
  */
 const crypto = require("crypto");
 const C = require("../operaciones/comun");
+const Versiones = require("../agente/compartido/versiones.js");
 const { falla, r2, texto, numero, fecha, id } = C;
 
 const APROBADAS = ["aprobado", "adjudicado", "terminado"];
@@ -48,6 +52,7 @@ const RUTAS = [
     /^personal\/[^/]+(\/(tipo|especialidad|telefono|sueldo|creado_por|creado|actualizado_por))?$/,                                             // registrar_trabajador (alta, como base_datos.html)
     /^base_datos\/proveedores$/,                                     // avisar si alguien está como proveedor y no en Personal
     /^proyectos\/[^/]+\/[^/]+\/presupuesto\/items(\/\d+)?$/,          // alcance desde los ítems del presupuesto (crear)
+    /^proyectos\/[^/]+\/[^/]+\/presupuesto\/versiones$/,              // versión de trabajo (solo se licitan sus ítems)
     /^operaciones_idem(\/|$)/,
 ];
 const ARCHIVOS = [/^comprobantes\/[^/]+\/[^/]+\/[^/]+\/[A-Za-z0-9_-]+\.(jpg|png|webp|pdf)$/];
@@ -64,7 +69,27 @@ function resumen(lid, l) {
         precio_propuesto: r2(l.precio_propuesto), precio_final: l.precio_final != null ? r2(l.precio_final) : null,
         contrato: contrato(l), extras, pagado, saldo: r2(contrato(l) + extras - pagado), periodo: l.periodo || null,
         tareas: Object.keys(l.tareas || {}).length,
+        version_id: l.version_id || null, version_nombre: l.version_nombre || null,
     };
+}
+
+/** Ítems del presupuesto + versión de trabajo. con_versiones = false en presupuestos viejos (V1 virtual: todo igual que antes). */
+async function presupuesto(almacen, b) {
+    const raiz = `proyectos/${b.cid}/${b.pid}/presupuesto`;
+    const [items, versiones] = await Promise.all([almacen.leer(`${raiz}/items`), almacen.leer(`${raiz}/versiones`)]);
+    const lista = Versiones.comoLista(items);
+    const t = Versiones.enTrabajo({ items: lista, versiones });
+    const conVersiones = !!(versiones && typeof versiones === "object" && Object.keys(versiones).length);
+    return { items: items || {}, lista, versiones: versiones || null, t, con_versiones: conVersiones,
+        esDeTrabajo: (idx) => t.vids[idx] === t.vid,
+        etiqueta: conVersiones && t.version ? Versiones.etiqueta(t.version) : null };
+}
+/** El ítem idx tiene que ser de la versión de trabajo (mensaje claro si es de otra). */
+function exigirTrabajo(pres, idx, txt) {
+    if (pres.esDeTrabajo(idx)) return;
+    const vid = pres.t.vids[idx];
+    const suya = vid ? Versiones.buscar(pres.versiones, vid, pres.lista) : null;
+    falla(`El ítem ${txt} es de otra versión del presupuesto (${suya ? Versiones.etiqueta(suya) : vid || "?"}): solo se licitan ítems de la versión de trabajo${pres.etiqueta ? ` (${pres.etiqueta})` : ""}. Usá ver_presupuesto para ver sus índices.`, 409);
 }
 
 async function proyecto(almacen, b) {
@@ -147,10 +172,23 @@ const OPS = {
         if (p.estado != null && !ESTADOS.includes(p.estado)) falla("Estado inválido.");
         const tareas = p.tareas && typeof p.tareas === "object" ? p.tareas : {};
         if (JSON.stringify(tareas).length > 400000) falla("La licitación tiene demasiadas tareas.");
+        // versiones: las tareas NUEVAS que apuntan al presupuesto tienen que ser de la versión de trabajo; una licitación nueva
+        // queda atada a esa versión (version_id/version_nombre). Presupuestos sin versiones y licitaciones viejas: como antes.
+        const pres = await presupuesto(almacen, b);
+        const versionCampos = {};
+        if (pres.con_versiones) {
+            Object.entries(tareas).forEach(([k, t]) => {
+                if (vieja && vieja.tareas && vieja.tareas[k]) return;
+                const i = t && t.originIdx;
+                if (i == null || i === "" || !Number.isInteger(Number(i))) return;
+                exigirTrabajo(pres, Number(i), `${i} (${String(t.task_name || t.desc || k).slice(0, 60)})`);
+            });
+            if (!vieja) { versionCampos.version_id = pres.t.vid; versionCampos.version_nombre = pres.etiqueta; }
+        }
         const nueva = Object.assign({}, vieja || {}, JSON.parse(JSON.stringify(p)), {
             id: lid, cid: b.cid, pid: b.pid, pName: p.pName || nombreP, worker_id: wid, worker_name: String(wNombre).slice(0, 120),
             precio_propuesto: r2(p.precio_propuesto), tareas,
-        });
+        }, versionCampos);
         // lo que la pantalla no puede pisar: pagos, extras e historial se conservan
         if (vieja) { nueva.pagos = vieja.pagos || null; nueva.extras = vieja.extras || null; }
         if (!vieja && !nueva.fecha_envio) nueva.fecha_envio = new Date(almacen.ahora()).toISOString();
@@ -341,13 +379,15 @@ OPS.registrar_trabajador = async function (almacen, b, quien) {
 
 /** Crear una licitación desde Kay/Claude: alcance simple → mismas tareas que arma licitaciones.html → guardar. */
 /** Un renglón del alcance → [clave, tarea] con la forma que arma licitaciones.html (ítem del presupuesto o renglón libre). */
-function tareaDe(a, n, items, claveLibre) {
+function tareaDe(a, n, pres, claveLibre) {
+    const items = pres.items;
     if (!a || typeof a !== "object") falla(`Renglón ${n + 1} inválido.`);
     const monto = numero(a.monto, `Monto del renglón ${n + 1}`);
     if (a.item != null && a.item !== "") {
         const idx = Number(a.item);
         const it = Number.isInteger(idx) ? items[idx] : null;
         if (!it || it.type === "chapter") falla(`El ítem ${a.item} no existe en el presupuesto (usá ver_presupuesto para ver los índices).`, 404);
+        exigirTrabajo(pres, idx, a.item);
         const cant = a.cant != null ? numero(a.cant, `Cantidad del renglón ${n + 1}`) : Number(it.cant) || 1;
         return [`m_${idx}`, { parent_desc: "ÍTEM PRINCIPAL", task_name: texto(a.descripcion, 200) || it.desc, desc: texto(a.descripcion, 200) || it.desc, cant, und: texto(a.und, 20) || it.und || "und",
             pu: r2(monto / (cant || 1)), subtotal: monto, feat: texto(a.detalle, 1500) || it.feat || "", mats: "", measures: it.measures || [], img: it.img || null, cortes: it.cortes || [], op_images: it.op_images || [],
@@ -399,9 +439,9 @@ OPS.agregar_items = async function (almacen, b, quien) {
     const l = await cargar(almacen, b);
     const alcance = Array.isArray(b.alcance) && b.alcance.length ? b.alcance : falla("Falta el alcance: [{item?, descripcion?, detalle?, cant?, und?, monto}].");
     if (alcance.length > 30) falla("Máximo 30 renglones por vez.");
-    const items = (await almacen.leer(`proyectos/${b.cid}/${b.pid}/presupuesto/items`)) || {};
+    const pres = await presupuesto(almacen, b);
     const cambios = alcance.map((a, n) => {
-        const [k, t] = tareaDe(a, n, items, `libre_${almacen.nuevaClave()}`);
+        const [k, t] = tareaDe(a, n, pres, `libre_${almacen.nuevaClave()}`);
         if (l.tareas && l.tareas[k]) falla(`El ítem ${a.item} ya está en la licitación (tarea ${k}): para cambiar su precio usá cambiar_item.`, 409);
         return { clave: k, vieja: null, nueva: t };
     });
@@ -422,9 +462,10 @@ OPS.cambiar_item = async function (almacen, b, quien) {
     if (b.detalle != null) nueva.feat = texto(b.detalle, 1500) || "";   // descripción larga: la ficha del ítem en el PDF
     if (b.item != null && b.item !== "") {   // vincular un trabajo suelto a un ítem del presupuesto: el PDF muestra la ficha de ese ítem
         const idx = Number(b.item);
-        const items = (await almacen.leer(`proyectos/${b.cid}/${b.pid}/presupuesto/items`)) || {};
-        const it = Number.isInteger(idx) ? items[idx] : null;
+        const pres = await presupuesto(almacen, b);
+        const it = Number.isInteger(idx) ? pres.items[idx] : null;
         if (!it || it.type === "chapter") falla(`El ítem ${b.item} no existe en el presupuesto (usá ver_presupuesto).`, 404);
+        exigirTrabajo(pres, idx, b.item);
         Object.assign(nueva, { originIdx: idx, fecha_entrega: it.prod_entrega || it.print_entrega || it.gantt_end || nueva.fecha_entrega || "Sin fecha" });
     }
     return cambiarTareas(almacen, b, quien, l, "cambiar_item", [{ clave, vieja, nueva }], texto(b.motivo, 300) || null);
@@ -472,11 +513,11 @@ OPS.crear = async function (almacen, b, quien) {
     const estado = b.estado ? (["enviado", "aprobado"].includes(b.estado) ? b.estado : falla("Estado inicial: enviado (propuesta) o aprobado (adjudicación directa).")) : "enviado";
     const alcance = Array.isArray(b.alcance) ? b.alcance : falla("Falta el alcance: [{item?, descripcion?, detalle?, cant?, und?, monto}].");
     if (!alcance.length || alcance.length > 60) falla("El alcance tiene que tener entre 1 y 60 renglones.");
-    const items = (await almacen.leer(`proyectos/${b.cid}/${b.pid}/presupuesto/items`)) || {};
+    const pres = await presupuesto(almacen, b);
     const tareas = {};
     let total = 0;
     alcance.forEach((a, n) => {
-        const [k, t] = tareaDe(a, n, items, `libre_${n}`);
+        const [k, t] = tareaDe(a, n, pres, `libre_${n}`);
         tareas[k] = t; total += t.subtotal;
     });
     const licitacion = {

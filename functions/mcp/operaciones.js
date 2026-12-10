@@ -102,7 +102,7 @@ module.exports = function crear({ falla, acotar }) {
             def: {
                 name: "crear_licitacion",
                 title: "Crear una licitación",
-                description: "Crea una licitación (encargo a un trabajador o proveedor de la base) con la misma lógica que la pantalla de Licitaciones: copia para el trabajador, responsable en los ítems del presupuesto si queda aprobada, historial. PEDÍ EL SÍ DEL DUEÑO ANTES (a quién, qué y por cuánto). alcance: renglones {item?: índice del ítem del presupuesto (ver_presupuesto), descripcion?, detalle? (descripción larga para la ficha del PDF), cant?, und?, monto}; el total es la suma de los montos. estado: enviado (propuesta al trabajador, por defecto) o aprobado (adjudicación directa). tipo: mano_de_obra (por defecto), grafico (imprenta), llave_en_mano, supervision. Trabajador por worker_id (buscar_trabajador) o por nombre si hay uno solo que coincide.",
+                description: "Crea una licitación (encargo a un trabajador o proveedor de la base) con la misma lógica que la pantalla de Licitaciones: copia para el trabajador, responsable en los ítems del presupuesto si queda aprobada, historial. PEDÍ EL SÍ DEL DUEÑO ANTES (a quién, qué y por cuánto). alcance: renglones {item?: índice del ítem del presupuesto (ver_presupuesto), descripcion?, detalle? (descripción larga para la ficha del PDF), cant?, und?, monto}; el total es la suma de los montos. estado: enviado (propuesta al trabajador, por defecto) o aprobado (adjudicación directa). tipo: mano_de_obra (por defecto), grafico (imprenta), llave_en_mano, supervision. Trabajador por worker_id (buscar_trabajador) o por nombre si hay uno solo que coincide. Si el presupuesto tiene versiones, solo se licitan ítems de la versión de trabajo (la aprobada; si no, la activa): los índices de otra versión se rechazan, y la licitación queda marcada con esa versión (version_id, version_nombre).",
                 inputSchema: { type: "object", properties: {
                     cid: { type: "string" }, pid: { type: "string" },
                     worker_id: { type: "string" }, trabajador: { type: "string", maxLength: 80, description: "Nombre (si no tenés worker_id)." },
@@ -158,7 +158,7 @@ module.exports = function crear({ falla, acotar }) {
             def: {
                 name: "listar_licitaciones",
                 title: "Listar licitaciones",
-                description: "Licitaciones (mano de obra, gráficos, supervisión) de un proyecto {cid, pid}, o de todos los proyectos buscando por trabajador {texto}. Por cada una: trabajador, estado, contrato (precio final si está aprobada; si no, el propuesto), extras, pagado y saldo. Usalo antes de modificar_licitacion para tener cid, pid y lid.",
+                description: "Licitaciones (mano de obra, gráficos, supervisión) de un proyecto {cid, pid}, o de todos los proyectos buscando por trabajador {texto}. Por cada una: trabajador, estado, contrato (precio final si está aprobada; si no, el propuesto), extras, pagado, saldo y la versión del presupuesto sobre la que se hizo (version_nombre; las de una versión anterior a la aprobada quedan con su versión original). Usalo antes de modificar_licitacion para tener cid, pid y lid.",
                 inputSchema: { type: "object", properties: {
                     cid: { type: "string" }, pid: { type: "string" },
                     texto: { type: "string", maxLength: 60, description: "Parte del nombre del trabajador (obligatorio sin cid/pid)." },

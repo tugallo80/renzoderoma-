@@ -64,6 +64,21 @@ prueba('compra de proyecto con ítems: gasto_total con transacción, espejo, pre
     assert.equal(D.compras_facturadas, undefined, 'sin factura no hay crédito fiscal');
 });
 
+prueba('versión del presupuesto: la compra de proyecto guarda version_id/version_nombre (y su espejo); sin proyecto o sin versión, nada', async () => {
+    const alm = base();
+    const c = ok(await reg(alm, { idempotencia: 'ver-0001', cid: 'cliA', pid: 'proyA', total: 80, proveedor: { nombre: 'Kiosco Demo' }, version: { id: 'v2', nombre: 'V2 – Aprobada' } }));
+    const D = alm.datos;
+    assert.equal(D.compras[c.id].version_id, 'v2'); assert.equal(D.compras[c.id].version_nombre, 'V2 – Aprobada');
+    assert.equal(D.proyectos.cliA.proyA.historial_compras[c.id].version_id, 'v2');
+    const s = ok(await reg(alm, { idempotencia: 'ver-0002', cid: 'cliA', pid: 'proyA', total: 10, proveedor: { nombre: 'Kiosco Demo' } }));
+    assert.equal(D.compras[s.id].version_id, undefined, 'sin versión: igual que antes');
+    assert.equal(D.proyectos.cliA.proyA.historial_compras[s.id].version_id, undefined);
+    const g = ok(await reg(alm, { idempotencia: 'ver-0003', total: 10, proveedor: { nombre: 'Kiosco Demo' }, version: { id: 'v2' } }));
+    assert.equal(D.compras[g.id].version_id, undefined, 'sin proyecto no lleva versión');
+    const x = ok(await reg(alm, { idempotencia: 'ver-0004', cid: 'cliA', pid: 'proyA', total: 10, proveedor: { nombre: 'Kiosco Demo' }, version: { id: 'v/../x' } }));
+    assert.equal(D.compras[x.id].version_id, undefined, 'id inválido: se ignora');
+});
+
 prueba('idempotencia: reintentar devuelve la misma compra y no suma dos veces', async () => {
     const alm = base();
     const b = { idempotencia: 'wamid.XYZ', cid: 'cliA', pid: 'proyA', total: 50, proveedor: { nombre: 'Kiosco Demo' } };
