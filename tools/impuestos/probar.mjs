@@ -176,4 +176,33 @@ await prueba('comprobante cargado en la compra (no copiado al crédito fiscal), 
     assert.equal(def.inputSchema.properties.forzar.type, 'boolean');
 });
 
+await prueba('compra con comprobante PDF y SIN datos de factura: va al PDF (anexo aparte) y a observaciones, no al SIAT', async () => {
+    const al = nuevo();
+    al.datos.compras = {
+        k20: { fecha: '2026-11-18', total: 52000, proveedor_nombre: 'Estructuras Grandes', estado: 'registrada', factura: null, comprobante: { ruta: 'compras/2026-11/k20.pdf', url: GRANDE }, proyecto: { nombre: 'Feria' } },
+        k21: { fecha: '2026-11-19', total: 10, proveedor_nombre: 'Anulada', estado: 'anulada', comprobante: { url: GRANDE } },
+        k22: { fecha: '2026-10-19', total: 10, proveedor_nombre: 'Octubre', estado: 'registrada', comprobante: { url: GRANDE } },
+        k1: { fecha: '2026-11-05', total: 1000, comprobante: { url: FOTO } },   // ya está en el crédito fiscal (c1.compra_id)
+    };
+    const antes = JSON.stringify(al.datos);
+    const d = await IMP.datos(al, ['2026-11']);
+    assert.deepEqual(d.sin_factura.map((c) => c.id), ['k20']);
+    assert.equal(d.diagnostico['2026-11'].compra_pdf_sin_factura, 1);
+    assert.match(d.observaciones.map((o) => o.problema).join(' | '), /SIN datos de factura/);
+    const r = await IMP.paquete(al, { mes: '2026-11' }, deps);
+    assert.equal(r.resumen.total.compras, 66550.96, 'no suma al crédito fiscal');
+    const pdfOut = [...al.archivos.values()].filter((f) => /pdf/.test(f.mime)).pop().buf;
+    const pags = (await require('../../functions/pdf/paginas.js').renderizar(pdfOut, { maxPaginas: 40, lado: 300 })).paginas;
+    const indice = pags.filter((p) => /Dónde está/.test(p.texto)).map((p) => p.texto).join(' ');
+    const m = /Estructuras Grandes.*?págs\. (\d+)–(\d+)/.exec(indice);
+    assert.ok(m, 'en el índice, con sus páginas');
+    assert.match(pags[Number(m[1]) - 1].texto, /FACTURA GRANDE MELAMINAS pag 1/, 'el PDF original');
+    const xls = [...al.archivos.values()].find((f) => /spreadsheet/.test(f.mime));
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(xls.buf);
+    assert.equal(wb.getWorksheet('Compras_SIAT').rowCount, 7, 'el SIAT no cambia');
+    delete al.datos.documentos_impuestos;
+    const despues = JSON.parse(JSON.stringify(al.datos)); delete despues.documentos_impuestos;
+    assert.equal(JSON.stringify(despues), antes, 'solo lectura');
+});
+
 console.log(`\n${ok}/${n} pruebas OK`);
