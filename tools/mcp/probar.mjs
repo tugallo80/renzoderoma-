@@ -1259,7 +1259,7 @@ prueba('generar_pdf_presupuesto: mismo generador que la app, con la entrega en c
 
 // ------------------------------------------------------------------ correr
 let bien = 0;
-prueba('token de servicio (oficina): formato, secreto, 20 herramientas (sin aplicar ni asignar); todos los clientes o una lista', async () => {
+prueba('token de servicio (oficina): formato, secreto, 28 herramientas (sin asignar ni borrar de la base); todos los clientes o una lista', async () => {
     const SV = require('../../functions/mcp/servicio.js');
     const ent = crearEntorno();
     const STR = '-OwsVUU9wnT_iVM5jQ9S';
@@ -1284,8 +1284,9 @@ prueba('token de servicio (oficina): formato, secreto, 20 herramientas (sin apli
     const T = SV.acotarHerramientas(H, svc);
     const nombres = T.definiciones().map((d) => d.name).sort();
     assert.deepEqual(nombres, [...SV.SERVICIOS.oficina.herramientas].sort());
-    assert.equal(nombres.length, 20, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base + 2 de imágenes propias + 3 de condiciones/PDF');
-    for (const n of ['aplicar_al_presupuesto', 'nueva_version', 'asignar_requerimiento', 'crear_cliente', 'cambiar_estado_proyecto']) {
+    assert.equal(nombres.length, 28, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base + 2 de imágenes propias + 3 de condiciones/PDF + 8 del 10/12');
+    ['paquete_contador', 'activar_version', 'aprobar_version', 'aplicar_al_presupuesto', 'nueva_version', 'crear_cliente', 'ver_presupuesto', 'listar_cotizaciones'].forEach((n) => assert.ok(nombres.includes(n), n));
+    for (const n of ['asignar_requerimiento', 'cambiar_estado_proyecto', 'borrar_de_base']) {
         assert.ok(!nombres.includes(n), n); assert.ok((await ll(T, n, { cid: STR, pid: 'pS' })).error, n);
     }
     ent.almacen.datos.clientes[STR].espacio = 'sociedad';

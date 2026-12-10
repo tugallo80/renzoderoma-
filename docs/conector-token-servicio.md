@@ -11,8 +11,11 @@ conector MCP `rubikMcp` desde la API de Anthropic, **sin login OAuth**.
   `listar_clientes`, `listar_proyectos`, `crear_proyecto`, `abrir_cotizacion`, `registrar_mensaje_del_dueno`,
   `registrar_lectura_de_archivo`, `buscar_base`, `medicion_3d`, `armar_borrador`, `ver_borrador`, `listar_requerimientos`,
   `leer_requerimiento`, y los envíos de Kay `enviar_por_whatsapp` y `enviar_por_mail` (`docs/envios-kay.md`).
-  - guardar_en_base: solo materiales y mano de obra, sin reemplaza, con la aprobación textual del dueño registrada en la conversación. **Afuera**: `aplicar_al_presupuesto`, `nueva_version` y `asignar_requerimiento` (los aplica el dueño
-  en la app), y todo lo demás (crear clientes, licitaciones, estados, base de precios…). Queda registrado como
+  - guardar_en_base: solo materiales y mano de obra, sin reemplaza, con la aprobación textual del dueño registrada en la conversación.
+  - Desde el 09/12: `poner_imagen_item`, `poner_imagen_proyecto`, `cambiar_impuestos`, `cambiar_entrega`, `generar_pdf_presupuesto`.
+  - Desde el 10/12 (con el «dale» de Renzo): `crear_cliente`, `ver_presupuesto`, `listar_cotizaciones`, `nueva_version`,
+    `aplicar_al_presupuesto`, `activar_version`, `aprobar_version` (estas tres siguen exigiendo `dueño:<id>`) y `paquete_contador`.
+  - **Afuera**: `asignar_requerimiento`, `borrar_de_base`, licitaciones, estados del proyecto y todo lo demás. Queda registrado como
   `servicio:oficina`. Ve los dos espacios (Rubik y la Sociedad Rubik × Strativa) y cada cliente, proyecto, requerimiento y
   cotización trae el campo `espacio` (`rubik` | `sociedad`; `docs/sesiones/12-sociedad.md`). Para volver a limitarlo a ciertos clientes: `clientes: {cid: nombre}` en `SERVICIOS.oficina`
   (`functions/mcp/servicio.js`); hasta el 01/12 era solo STRATIVA (`-OwsVUU9wnT_iVM5jQ9S`).
