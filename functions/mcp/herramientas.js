@@ -823,6 +823,8 @@ HERRAMIENTAS.push(...require("./imagenes-propias")({ falla, proyecto, acotar, RU
 HERRAMIENTAS.push(...require("./presupuesto-extra")({ falla, proyecto, acotar }));
 // ---------- operar los proyectos (licitaciones…): las mismas operaciones de servidor que las pantallas — functions/mcp/operaciones.js
 HERRAMIENTAS.push(...require("./operaciones")({ falla, acotar }));
+// ---------- para el contador: Excel RCV (SIAT) + PDF con las facturas escaneadas — functions/mcp/impuestos.js
+HERRAMIENTAS.push(...require("./impuestos")({ falla, acotar }));
 
 // normaliza: input_schema (formato del agente) → inputSchema (MCP)
 HERRAMIENTAS.forEach((h) => {

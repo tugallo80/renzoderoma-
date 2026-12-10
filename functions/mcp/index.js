@@ -37,12 +37,13 @@ const RUTAS_MCP = [
     /^personal$/,              // buscar_trabajador / crear_licitacion (solo salen id, nombre y tipo)
     /^personal\/[^/]+(\/(tipo|especialidad|telefono|sueldo|creado_por|creado|actualizado_por))?$/,       // registrar_trabajador (alta en Personal)
     /^operaciones_idem(\/|$)/,  // idempotencia de las operaciones (functions/operaciones)
+    /^compras_facturadas$/, /^ingresos$/, /^documentos_impuestos\/[0-9_a-]+$/,   // paquete_contador (functions/impuestos), solo lectura + caché
     /^envios_kay(\/|$)/, /^config\/envios_kay(\/|$)/, /^avisos_kay(\/|$)/, /^config\/kay_avisos$/,   // envíos de Kay (functions/envios)
 ];
 /** Storage: escribe y lee las del agente (adjuntos de las cotizaciones); las de los Requerimientos solo las LEE. */
 const ARCHIVOS_MCP = ARCHIVOS_AGENTE.concat([
     /^presupuesto\/render_req_[A-Za-z0-9_-]+\.jpg$/,   // render aprobado → imagen del ítem (aprobar_render)
-], require("./imagenes-propias").ARCHIVOS, [require("../documentos").ARCHIVOS[0]], require("../licitaciones/api").ARCHIVOS);   // comprobantes de pagos de licitaciones
+], require("./imagenes-propias").ARCHIVOS, [require("../documentos").ARCHIVOS[0]], require("../licitaciones/api").ARCHIVOS, require("../impuestos").ARCHIVOS);   // comprobantes de pagos de licitaciones
 const ARCHIVOS_MCP_LECTURA = REQ.ARCHIVOS;
 
 const INSTRUCCIONES = `Conector de la app de Rubik Bolivia (taller de stands, mobiliario, letreros). Con él cotizás en la app del dueño, con sus reglas:
@@ -196,7 +197,7 @@ function crearFuncion({ admin, esHub }) {
     const { onRequest } = require("firebase-functions/v2/https");
     let dep = null;
     // Sin secretos: el render con Gemini lo hace la Function renderTurno (functions/render), con cola.
-    return onRequest({ region: "us-central1", timeoutSeconds: 60, memory: "512MiB", invoker: "public", cors: false, concurrency: 20 }, async (req, res) => {
+    return onRequest({ region: "us-central1", timeoutSeconds: 180, memory: "1GiB", invoker: "public", cors: false, concurrency: 20 }, async (req, res) => {
         dep = dep || dependencias(admin, esHub);
         await atender(dep, req, res);
     });
