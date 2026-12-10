@@ -18,6 +18,7 @@
 const crypto = require("crypto");
 
 const RUTAS = [/^compras_facturadas$/, /^ingresos$/, /^documentos_impuestos\/[0-9_a-]+$/,
+    /^compras$/,   // compras con comprobante pero sin datos de factura (no están en el crédito fiscal): van al anexo aparte
     /^compras\/[A-Za-z0-9_-]+\/comprobante$/];   // comprobante cargado en la compra y no copiado al crédito fiscal
 const ARCHIVOS = [/^documentos\/impuestos\/[0-9_a-]+\/[A-Za-z0-9_.-]+\.(pdf|xlsx)$/];
 const IMG_OK = /^https:\/\/(firebasestorage\.googleapis\.com|storage\.googleapis\.com)\//;
@@ -68,6 +69,17 @@ async function datos(almacen, ms) {
         const url = k && typeof k === "object" ? k.url : k;
         if (typeof url === "string" && /^https:\/\//.test(url)) c.foto = url;
     }));
+    // Compras con COMPROBANTE cargado (foto o PDF) pero sin datos de factura: no están en compras_facturadas, así que no
+    // suman crédito fiscal ni van al Excel SIAT; igual se ven en el PDF (anexo aparte) y en observaciones, para cargarles
+    // los datos (caso real 10/12: las facturas PDF de noviembre no aparecían).
+    const cmp = await almacen.leer("compras").catch(() => null);
+    const conCredito = new Set(Object.keys(cf || {}).concat(Object.values(cf || {}).map((c) => c && c.compra_id).filter(Boolean).map(String)));
+    const urlDe = (k) => { const u = k && typeof k === "object" ? k.url : k; return typeof u === "string" && /^https:\/\//.test(u) ? u : null; };
+    const sinFactura = Object.entries(cmp || {}).filter(([id, c]) => c && typeof c === "object" && c.estado !== "anulada" && !conCredito.has(id)
+        && en.has(mesDe(c.fecha)) && urlDe(c.comprobante))
+        .map(([id, c]) => ({ id, fecha: String(c.fecha).slice(0, 10), nit: "", proveedor: String(c.proveedor_nombre || "").trim(), nro: "", cuf: "",
+            monto: r2(c.total), concepto: String(c.nota || "").trim(), proyecto: c.proyecto && c.proyecto.nombre ? String(c.proyecto.nombre) : "", foto: urlDe(c.comprobante) }))
+        .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.proveedor.localeCompare(b.proveedor));
     const ventas = Object.entries(ing || {}).filter(([, v]) => vigente(v) && v.is_facturado && en.has(mesDe(v.fecha)))
         .map(([id, v]) => ({ id, fecha: String(v.fecha).slice(0, 10), nit: String(v.nit || "").trim(), cliente: String(v.cliente_rs || "").trim(),
             nro: String(v.nro_factura || "").trim(), cuf: String(v.cuf || "").trim(), monto: r2(v.monto), proyecto: v.proyecto ? String(v.proyecto) : "",
@@ -91,7 +103,16 @@ async function datos(almacen, ms) {
         if (!digitos(v.nit)) obs.push({ libro: "Ventas", factura: quien(v), problema: "Sin NIT/CI del cliente." });
         if (!v.cliente) obs.push({ libro: "Ventas", factura: quien(v), problema: "Sin razón social del cliente." });
     });
-    return { compras, ventas, observaciones: obs };
+    sinFactura.forEach((c) => obs.push({ libro: "Compras", factura: quien(c),
+        problema: "Compra con comprobante pero SIN datos de factura (NIT y número): no entra al Excel SIAT ni al crédito fiscal. Está en el PDF, en «Comprobantes sin datos de factura». Si es factura, cargale los datos." }));
+    // diagnóstico (solo números, sin proveedores): dónde están los comprobantes PDF, por mes
+    const esPdf = (u) => !!u && /\.pdf(\?|$)/i.test(decodeURIComponent(String(u)));
+    const porMes = {};
+    const sumar = (m, k) => { if (!m) return; (porMes[m] = porMes[m] || {})[k] = (porMes[m][k] || 0) + 1; };
+    Object.values(cf || {}).forEach((c) => { if (c && esPdf(c.comprobante)) sumar(mesDe(c.fecha), vigente(c) ? "credito_pdf" : "credito_pdf_anulada"); });
+    Object.entries(cmp || {}).forEach(([id, c]) => { if (c && esPdf(urlDe(c.comprobante))) sumar(mesDe(c.fecha), conCredito.has(id) ? "compra_pdf_con_factura" : c.estado === "anulada" ? "compra_pdf_anulada" : "compra_pdf_sin_factura"); });
+    Object.values(ing || {}).forEach((v) => { if (v && v.is_facturado && esPdf(v.archivo || v.comprobante)) sumar(mesDe(v.fecha), vigente(v) ? "venta_pdf" : "venta_pdf_anulada"); });
+    return { compras, ventas, sin_factura: sinFactura, observaciones: obs, diagnostico: porMes };
 }
 
 /** Totales por mes y del período (orientativo: el contador aplica saldos a favor anteriores y la compensación IUE–IT). */
@@ -167,7 +188,7 @@ async function excel(etiqueta, d, res) {
 // ------------------------------------------------------------------ PDF
 // Formato del PDF: entra en la huella del caché, así un mes ya generado con un formato viejo se vuelve a armar.
 // 2 (10/12/2026): las facturas en PDF van con sus páginas ORIGINALES (pdf-lib), índice con todas las facturas.
-const FORMATO = 2;
+const FORMATO = 3;   // 3: + compras con comprobante y sin datos de factura
 const MAX_PAGINAS_RASTER = 20;
 
 /**
@@ -266,8 +287,8 @@ function frente(etiqueta, ms, d, res, generado, todas, paginaDe) {
     const tablaIndice = (libro, sy, color) => {
         const filas = filasIndice(libro);
         const suma = todas.filter((f) => f.libro === libro).reduce((s, f) => s + f.x.monto, 0);
-        doc.autoTable({ startY: sy, head: [["N°", "Fecha", "N° fact.", libro === "COMPRA" ? "Proveedor" : "Cliente", "NIT", "Importe", "Adjunto", "Dónde está"]],
-            body: filas.length ? filas.concat([[{ content: `TOTAL ${libro === "COMPRA" ? "COMPRAS" : "VENTAS"} (${filas.length})`, colSpan: 5, styles: { fontStyle: "bold", halign: "right" } }, { content: bs(suma), styles: { fontStyle: "bold" } }, "", ""]])
+        doc.autoTable({ startY: sy, head: [["N°", "Fecha", "N° fact.", libro === "VENTA" ? "Cliente" : "Proveedor", "NIT", "Importe", "Adjunto", "Dónde está"]],
+            body: filas.length ? filas.concat([[{ content: `TOTAL ${libro === "COMPRA" ? "COMPRAS" : libro === "VENTA" ? "VENTAS" : "SIN DATOS DE FACTURA"} (${filas.length})`, colSpan: 5, styles: { fontStyle: "bold", halign: "right" } }, { content: bs(suma), styles: { fontStyle: "bold" } }, "", ""]])
                 : [[{ content: libro === "COMPRA" ? "Sin compras facturadas." : "Sin ventas facturadas.", colSpan: 8 }]],
             styles: { fontSize: 7.5, cellPadding: 1.5 }, headStyles: { fillColor: color }, columnStyles: { 5: { halign: "right" } }, margin: { left: M, right: M } });
         return doc.lastAutoTable.finalY;
@@ -275,6 +296,12 @@ function frente(etiqueta, ms, d, res, generado, todas, paginaDe) {
     doc.setFontSize(10); doc.setFont(undefined, "bold"); doc.text("Compras", M, 21);
     let yi = tablaIndice("COMPRA", 23, [120, 60, 190]) + 8;
     if (yi > doc.internal.pageSize.getHeight() - 30) { doc.addPage("a4", "portrait"); yi = 14; }
+    if (todas.some((f) => f.libro === "COMPRA SIN DATOS DE FACTURA")) {
+        doc.setFontSize(10); doc.setFont(undefined, "bold"); doc.setTextColor(200, 90, 40);
+        doc.text("Comprobantes de compra sin datos de factura (no suman crédito fiscal: cargales NIT y número)", M, yi);
+        yi = tablaIndice("COMPRA SIN DATOS DE FACTURA", yi + 2, [200, 90, 40]) + 8;
+        if (yi > doc.internal.pageSize.getHeight() - 30) { doc.addPage("a4", "portrait"); yi = 14; }
+    }
     doc.setFontSize(10); doc.setFont(undefined, "bold"); doc.setTextColor(30); doc.text("Ventas", M, yi);
     tablaIndice("VENTA", yi + 2, [0, 90, 200]);
 
@@ -305,12 +332,14 @@ function frente(etiqueta, ms, d, res, generado, todas, paginaDe) {
 
 /** Facturas del período en el orden del anexo (compras y después ventas) con su adjunto ya preparado. */
 async function prepararAnexo(d, deps) {
-    const todas = d.compras.map((c) => ({ libro: "COMPRA", x: c, nombre: c.proveedor })).concat(d.ventas.map((v) => ({ libro: "VENTA", x: v, nombre: v.cliente })));
+    const todas = d.compras.map((c) => ({ libro: "COMPRA", x: c, nombre: c.proveedor }))
+        .concat((d.sin_factura || []).map((c) => ({ libro: "COMPRA SIN DATOS DE FACTURA", x: c, nombre: c.proveedor })))
+        .concat(d.ventas.map((v) => ({ libro: "VENTA", x: v, nombre: v.cliente })));
     const adj = await enParalelo(todas, 6, (f) => prepararFactura(f.x.foto, deps));
     todas.forEach((f, k) => { f.adjunto = adj[k]; });
     const obs = [];
     todas.forEach((f) => {
-        const a = f.adjunto, libro = f.libro === "COMPRA" ? "Compras" : "Ventas";
+        const a = f.adjunto, libro = f.libro === "VENTA" ? "Ventas" : "Compras";
         const datosF = `${f.nombre || "sin nombre"}, ${fechaSin(f.x.fecha)}, Bs ${f.x.monto}${f.x.nro ? `, fact. ${f.x.nro}` : ""}`;
         if (a.estado === "no_se_pudo") obs.push({ libro, factura: `${f.x.fecha} · fact. ${f.x.nro || "s/n"} · ${f.nombre || "sin nombre"} · Bs ${f.x.monto}`,
             problema: `${a.pdf ? "Factura en PDF" : "Factura escaneada"} que no se pudo incluir: ${datosF} (${a.motivo}).` });
@@ -341,7 +370,7 @@ async function pdf(etiqueta, ms, d, res, deps, generado, anexo) {
     let conAdjunto = 0, pdfOriginales = 0, sinFoto = 0, noIncluidas = 0;
     for (const f of todas) {
         const a = f.adjunto;
-        if (a.estado === "sin_adjunto") { if (f.libro === "COMPRA") sinFoto++; continue; }
+        if (a.estado === "sin_adjunto") { if (f.libro !== "VENTA") sinFoto++; continue; }
         if (a.estado === "no_se_pudo") { noIncluidas++; continue; }
         conAdjunto++;
         if (a.estado === "pdf") {
@@ -396,9 +425,9 @@ async function paquete(almacen, b, deps = depsReales()) {
     const etiqueta = ms.length === 1 ? nombreMes(ms[0]) : `${nombreMes(ms[0])} a ${nombreMes(ms[ms.length - 1])}`;
     const d = await datos(almacen, ms);
     const res = resumen(ms, d.compras, d.ventas);
-    const huella = crypto.createHash("sha256").update(JSON.stringify([FORMATO, d.compras, d.ventas])).digest("hex").slice(0, 16);
+    const huella = crypto.createHash("sha256").update(JSON.stringify([FORMATO, d.compras, d.sin_factura, d.ventas])).digest("hex").slice(0, 16);
     const salida = { periodo: etiqueta, resumen: res, observaciones: d.observaciones.length ? d.observaciones : undefined };
-    if (!d.compras.length && !d.ventas.length) return Object.assign(salida, { aviso: `No hay compras ni ventas facturadas en ${etiqueta}.` });
+    if (!d.compras.length && !d.ventas.length && !d.sin_factura.length) return Object.assign(salida, { aviso: `No hay compras ni ventas facturadas en ${etiqueta}.` });
 
     // forzar: se rearma aunque nada haya cambiado (la huella ya cambia sola con cualquier factura, compra, venta o adjunto)
     const previo = b.forzar === true ? {} : ((await almacen.leer(`documentos_impuestos/${clave}`)) || {});
@@ -428,7 +457,7 @@ async function paquete(almacen, b, deps = depsReales()) {
     if (d.observaciones.length) salida.observaciones = d.observaciones;
     // para diagnosticar desde los logs (sin datos de proveedores): qué tipo de adjunto tuvo cada factura
     console.log(JSON.stringify({ impuestos: clave, incluir, reutilizado: !Object.keys(nuevo).length, compras: d.compras.length, ventas: d.ventas.length,
-        compras_con_adjunto: d.compras.filter((c) => c.foto).length, compras_adjunto_pdf: d.compras.filter((c) => c.foto && /\.pdf(\?|$)/i.test(decodeURIComponent(c.foto))).length,
+        compras_con_adjunto: d.compras.filter((c) => c.foto).length, compras_sin_datos_factura: d.sin_factura.length, pdf_por_mes: d.diagnostico, compras_adjunto_pdf: d.compras.filter((c) => c.foto && /\.pdf(\?|$)/i.test(decodeURIComponent(c.foto))).length,
         pdf: salida.pdf ? { paginas: salida.pdf.paginas, originales: salida.pdf.facturas_pdf_originales, con_adjunto: salida.pdf.facturas_escaneadas, no_incluidas: salida.pdf.facturas_no_incluidas || 0 } : null }));
     if (Object.keys(nuevo).length) {
         const guardar = Object.assign({}, previo.huella === huella ? previo : {}, nuevo, { huella, fecha: almacen.ahora() });
