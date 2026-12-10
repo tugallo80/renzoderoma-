@@ -173,7 +173,7 @@ Client description: ${descripcion}`,
 exports.geminiLiveKey = onRequest({
     secrets: [GEMINI_API_KEY],
     timeoutSeconds: 10,
-    memory: "128MiB",
+    memory: "256MiB",   // con 128 MiB ya no arranca: el código compartido de las Functions usa ~134 MiB
     region: "us-central1",
     invoker: "public",
     cors: false,
