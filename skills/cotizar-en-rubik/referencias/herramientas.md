@@ -120,7 +120,8 @@ corregí y reintentá; si falta un dato, preguntalo.
   Solo lo que dijo el dueño; `""` la borra. Se lee en `ver_presupuesto` (`entrega`).
 - **`paquete_contador`** `{mes: "AAAA-MM"} | {desde, hasta}` (hasta 12 meses), `incluir?: ambos|excel|pdf` → lo que pide el
   contador para Impuestos: **Excel** del Registro de Compras y Ventas (Resumen, Compras_SIAT, Ventas_SIAT, Detalle con enlace a
-  cada factura, Observaciones) y **PDF** con el resumen IVA/IT, los libros y todas las facturas escaneadas. Devuelve totales,
+  cada factura, Observaciones) y **PDF** con el resumen IVA/IT, un índice de todas las facturas con la página de cada una, los
+  libros y las facturas (las que vinieron en PDF, con sus páginas originales; las que no se pudieron incluir, en observaciones). Devuelve totales,
   observaciones (sin código de autorización, NIT incompleto, sin foto, repetidas) y los enlaces. No cambia datos. Contale las
   observaciones al dueño antes de que lo mande. Si tarda y se corta, repetí el mismo pedido.
 - **`generar_pdf_presupuesto`** `{cid, pid, modo?: normal|impuestos_por_item, version_id?}` → el PDF del cliente, igual al botón de la
