@@ -147,6 +147,12 @@ corregí y reintentá; si falta un dato, preguntalo.
   proyecto). Sin `version`, la de trabajo; con `version`, el PDF de ESA versión SIN activarla ni cambiar totales (no hace
   falta `activar_version` para sacar un PDF).
 
+## Cobros y saldos (solo lectura)
+- **`ver_cobros_proyecto`** `{cid, pid}` → venta (presupuesto de la versión de trabajo con y sin impuestos, monto de
+  cierre, extras), cobrado, `saldo_por_cobrar`, los pagos del cliente (fecha, monto, medio, nota), lo facturado en
+  Tesorería, las compras a proveedores y lo contratado/pagado a contratistas. Misma fórmula que el panel del proyecto.
+- **`ver_saldos`** `{cid?}` → saldo por cobrar de cada proyecto contratado de un cliente (o de todos), de mayor a menor.
+
 ## Ejemplo corto
 
 ```

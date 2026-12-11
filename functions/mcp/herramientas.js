@@ -1030,6 +1030,8 @@ HERRAMIENTAS.push(...require("./requerimientos")({ falla, proyecto, acotar, RUTA
 HERRAMIENTAS.push(...require("./imagenes-propias")({ falla, proyecto, acotar, RUTAS }));
 // ---------- impuestos, plazo de entrega y PDF del presupuesto (como la app) — functions/mcp/presupuesto-extra.js
 HERRAMIENTAS.push(...require("./presupuesto-extra")({ falla, proyecto, acotar }));
+// ---------- cobros y saldos (solo lectura, la fórmula de functions/proyectos/finanzas.js) — functions/mcp/cobros.js
+HERRAMIENTAS.push(...require("./cobros")({ falla, acotar }));
 // ---------- operar los proyectos (licitaciones…): las mismas operaciones de servidor que las pantallas — functions/mcp/operaciones.js
 HERRAMIENTAS.push(...require("./operaciones")({ falla, acotar }));
 // ---------- para el contador: Excel RCV (SIAT) + PDF con las facturas escaneadas — functions/mcp/impuestos.js
