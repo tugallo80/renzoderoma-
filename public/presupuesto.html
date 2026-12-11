@@ -692,13 +692,17 @@
     }
 
     // Mostrar caché inmediatamente si existe
-    (function _mostrarCacheInmediato() {
+    // (11/12) se muestra cuando todo el script ya está listo: antes corría a mitad de carga y render() tocaba variables
+    // que todavía no existían ("Cannot access '_baseItems' before initialization") → pantalla en blanco.
+    // Si los datos del servidor llegaron antes, la copia vieja no se muestra.
+    setTimeout(function _mostrarCacheInmediato() {
+        if (_baseItems !== null) return;
         const c = _cargarPresCache();
         if (c) {
-            _aplicarDatos(c);
+            try { _aplicarDatos(c); } catch (e) { _reportarErrorPantalla(e, 'copia guardada'); }
             document.getElementById('global-loader').style.display = 'none';
         }
-    })();
+    }, 0);
 
     // ── Esperar auth antes de leer Firebase ──────────────────────────
     (function arrancarCarga() {
