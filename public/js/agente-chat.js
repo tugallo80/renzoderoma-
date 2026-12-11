@@ -416,7 +416,8 @@
         db.ref(raizConv() + '/borrador/aplicado').set(ap).catch(function (e) { console.warn('[agente] aplicado', e); });
         db.ref(raizConv() + '/conversacion/mensajes').push({ rol: 'aviso', fecha: firebase.database.ServerValue.TIMESTAMP,
             texto: '✅ Borrador v' + borrador.version + ' aplicado al presupuesto: ' + r.agregados + ' ítems nuevos' + (r.actualizados ? ', ' + r.actualizados + ' actualizados' : '') + ' (Bs ' + bs(borrador.total) + ').' });
-        alert('✅ Listo: ' + r.agregados + ' ítems agregados al final' + (r.actualizados ? ' y ' + r.actualizados + ' actualizados en su lugar' : '') + '.');
+        alert('✅ Listo: ' + r.agregados + ' ítems agregados al final' + (r.actualizados ? ' y ' + r.actualizados + ' actualizados en su lugar' : '') + '.' +
+            ((r.recargos_conservados || []).length ? '\n\nSe conservaron los recargos que pusiste a mano en: ' + r.recargos_conservados.map(function (x) { return x.desc + ' (' + x.recargos.cs + '/' + x.recargos.ind + '/' + x.recargos.util + ' %)'; }).join(', ') + '.' : ''));
     };
 
     // ------------------------------------------------------------------ edición a mano (sin IA, costo 0)

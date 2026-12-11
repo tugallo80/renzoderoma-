@@ -77,7 +77,15 @@ corregí y reintentá; si falta un dato, preguntalo.
   - `quitar {item} | {item, tipo, fila} | {capitulo}`
   - `recargos {cs, ind, util, origen, item?}` — **solo si el dueño da los porcentajes**. Con `item`, son los de ese ítem
     solo (respetá los ítems que el dueño dejó con recargos distintos: ver `ver_presupuesto {item}` → `recargos`).
-- **`ver_borrador`** `{cid, pid, conv, items?}` → totales, avisos; con `items` (ids), sus filas y características.
+  - En `item` también: `recargos: {cs?, ind?, util?, origen: "dueño:<id>"}` → recargos PROPIOS de ese ítem (lo que no
+    das sale de los generales); `recargos: null` vuelve a los generales. Sin `dueño:` se rechaza. Al aplicar quedan en el
+    APU del ítem del presupuesto (PDF y totales coinciden). Si el dueño puso recargos a mano en la app y el borrador no
+    trae propios para ese ítem, se conservan los de la app (`recargos_conservados` en la respuesta): contáselo.
+- **`ver_borrador`** `{cid, pid, conv, items?}` → totales, avisos; cada ítem dice sus recargos (propios o generales) y su
+  pu; con `items` (ids), sus filas y características.
+- **`calcular_recargo_para_precio`** `{cid, pid, conv?, item, precio_objetivo, por: m2|und, con_impuestos?, m2_por_unidad?}`
+  → la utilidad (%) que lleva el ítem a ese precio con sus cs e ind actuales. **No aplica nada**: mostrásela al dueño y,
+  si dice que sí, `armar_borrador` → item con `recargos: {util, origen: dueño:<id>}`.
 - **`nueva_version`** `{cid, pid, conv, titulo, nota?, items_a_copiar?}` → crea una **versión** nueva del presupuesto (ej.
   "V2 – económica") como **borrador** (no suma ni sale en el PDF) y abre una conversación nueva con el borrador copiado.
   Devuelve la `conv` nueva: usala en el resto del chat. **No copia ítems por defecto** (`items_a_copiar: "ninguno"`): la

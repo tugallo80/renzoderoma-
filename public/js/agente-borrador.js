@@ -404,6 +404,8 @@
                 }
                 // Ítem de crédito/descuento: el APU se arma en positivo y el total sale negativo (resta al total).
                 // condicion "credito" es sinónimo de signo "negativo" (no lo saca del total como una alternativa).
+                // recargos PROPIOS del ítem (los decide el dueño): {cs, ind, util, origen: dueño:<id>}; null = vuelve a los generales
+                if (op.recargos !== undefined) { var erc = fijarRecargosItem(b, it, op.recargos, ctx); if (erc) throw new Error(erc); }
                 var signo = op.signo !== undefined ? op.signo : (op.condicion === 'credito' ? 'negativo' : undefined);
                 if (signo !== undefined) {
                     if (signo === 'negativo' || signo === -1 || signo === '-') it.signo = 'negativo';
@@ -528,6 +530,33 @@
         return null;
     }
 
+    /** Recargos propios de un ítem desde el op "item". Devuelve el error o null. */
+    function fijarRecargosItem(b, it, rec, ctx) {
+        if (rec === null) { delete it.recargos; return null; }
+        if (typeof rec !== 'object' || Array.isArray(rec)) return 'recargos del ítem: {cs, ind, util, origen: "dueño:<id>"} o null';
+        var v = validarOrigen(rec.origen, ctx, 'recargos');
+        if (!v.ok || v.origen.tipo !== 'dueño') return 'recargos del ítem: los decide el dueño → origen "dueño:<id>" del mensaje donde los pide (registralo con registrar_mensaje_del_dueno)' + (v.ok ? '' : ' (' + v.error + ')');
+        var gen = b.recargos || ctx.recargosPresupuesto || {}, rc = {};
+        var keys = ['cs', 'ind', 'util'];
+        for (var i = 0; i < keys.length; i++) {
+            var k = keys[i], x = rec[k] != null ? num(rec[k]) : (gen[k] != null ? num(gen[k]) : null);
+            if (x == null) return 'recargos del ítem: falta ' + k + ' (y no hay recargos generales)';
+            if (!(x >= 0 && x < 500)) return 'recargos del ítem: ' + k + ' inválido';
+            rc[k] = x;
+        }
+        if (rec.cs == null && rec.ind == null && rec.util == null) return 'recargos del ítem: dame al menos cs, ind o util (null para volver a los generales)';
+        rc.origen = v.origen.texto;
+        it.recargos = rc;
+        return null;
+    }
+
+    /** Utilidad (%) que lleva el APU a un pu dado, con sus cs e ind (para calcular_recargo_para_precio). null si no se puede. */
+    function utilParaPu(apu, pu) {
+        var base = L.calcPu(Object.assign({}, apu, { util: 0 }));
+        if (!(Math.abs(base) > 0)) return null;
+        return Math.round((pu / base - 1) * 100 * 10000) / 10000;   // 4 decimales: con 2, el precio puede quedar 1 centavo corto
+    }
+
     // ------------------------------------------------------------------ totales (los calcula la herramienta)
     function calcularTotales(b, ctx) {
         var rc = b.recargos || (ctx && ctx.recargosPresupuesto ? Object.assign({ origen: 'base:presupuesto/recargos' }, ctx.recargosPresupuesto) : { cs: 55, ind: 10, util: 50, origen: 'apu-utils (por defecto)' });
@@ -573,7 +602,8 @@
                 return { id: c.id, nombre: c.nombre, total: c.total, items: c.items.map(function (it) {
                     var o = { id: it.id, desc: it.desc, cant: it.cant + ' ' + it.und, pu: it.pu, total: it.total };
                     if (it.signo === 'negativo') o.signo = 'negativo (crédito: resta al total)';
-                    if (it.recargos) o.recargos = [it.recargos.cs, it.recargos.ind, it.recargos.util].join('/') + ' % (propios del ítem)';
+                    var ru = it.recargos || b.recargos || {};
+                    o.recargos = [ru.cs, ru.ind, ru.util].join('/') + ' % cs/ind/util (' + (it.recargos ? 'propios del ítem' : 'generales') + ')';
                     if (it.supuestos_pendientes) o.supuestos_sin_confirmar = it.supuestos_pendientes;
                     if (it.aviso) o.aviso = it.aviso;
                     if (it.condicion) o.condicion = NOMBRE_CONDICION[it.condicion] + ' (no suma al total)' + (it.grupo ? ' · ' + it.grupo : '');
@@ -619,7 +649,8 @@
                 var item = {
                     type: 'item', id: it.id, origen: 'agente', desc: it.desc, und: it.und || 'glb', cant: it.cant, feat: textoCaracteristicas(it),
                     apu: { mat: it.apu.mat.map(limpia), mo: it.apu.mo.map(limpia), eq: it.apu.eq.map(limpia), sub: it.apu.sub.map(limpia), cs: (it.recargos || rc).cs, ind: (it.recargos || rc).ind, util: (it.recargos || rc).util },
-                    agente: { conv: opciones.conv || 'principal', condicion: it.condicion || null, grupo: it.grupo || null, version: b.version, cant_origen: it.cant_origen || null, desde3d: it.desde3d || null, filas_a_revisar: it.marcadas || 0, aplicado: opciones.fecha || null }
+                    agente: { recargos: it.recargos ? 'propios' : 'generales', recargos_aplicados: { cs: (it.recargos || rc).cs, ind: (it.recargos || rc).ind, util: (it.recargos || rc).util },
+                        conv: opciones.conv || 'principal', condicion: it.condicion || null, grupo: it.grupo || null, version: b.version, cant_origen: it.cant_origen || null, desde3d: it.desde3d || null, filas_a_revisar: it.marcadas || 0, aplicado: opciones.fecha || null }
                 };
                 if (vid) item.version_id = vid;
                 if (it.signo === 'negativo') { item.apu.signo = -1; item.signo = 'negativo'; }
@@ -668,7 +699,7 @@
     }
 
     function aplicarAlPresupuesto(data, items) {
-        var salida = (data || []).slice(), agregados = 0, actualizados = 0;
+        var salida = (data || []).slice(), agregados = 0, actualizados = 0, conservados = [];
         var porId = {};
         salida.forEach(function (x, i) { if (x && x.id) porId[x.id] = i; });
         items.forEach(function (it) {
@@ -678,13 +709,34 @@
                 // se conserva lo que el presupuesto le agregó al ítem (fotos, notas de licitación, etc.)
                 salida[porId[it.id]] = Object.assign({}, viejo, it, it.type === 'item' ? unirImagenes(viejo, it) : {});
                 if (it.type === 'item' && !it.signo) delete salida[porId[it.id]].signo;   // dejó de ser crédito
+                // recargos puestos A MANO en la app (distintos de los que aplicó el agente) y el borrador no trae propios: se conservan
+                var cons = it.type === 'item' ? recargosAMano(viejo, it) : null;
+                if (cons) {
+                    var nuevo = salida[porId[it.id]];
+                    nuevo.apu = Object.assign({}, nuevo.apu, cons);
+                    nuevo.pu = L.calcPu(nuevo.apu);
+                    conservados.push({ id: it.id, desc: it.desc, recargos: cons, pu: nuevo.pu });
+                }
                 actualizados++;
             } else {
                 salida.push(it);
                 if (it.type === 'item') agregados++;
             }
         });
-        return { data: salida, agregados: agregados, actualizados: actualizados };
+        return { data: salida, agregados: agregados, actualizados: actualizados, recargos_conservados: conservados };
+    }
+
+    /** {cs, ind, util} del ítem del presupuesto si el dueño los cambió a mano y el borrador no trae propios; si no, null. */
+    function recargosAMano(viejo, it) {
+        if (!viejo || !viejo.apu || !it.apu || (it.agente && it.agente.recargos === 'propios')) return null;
+        var K = ['cs', 'ind', 'util'], va = viejo.apu, prev = viejo.agente && viejo.agente.recargos_aplicados;
+        var n = function (x) { return x == null || x === '' ? null : Math.round(parseFloat(x) * 1000) / 1000; };
+        if (K.some(function (k) { return n(va[k]) == null; })) return null;
+        var distinto = K.some(function (k) { return n(va[k]) !== n(it.apu[k]); });
+        if (!distinto) return null;
+        // si el agente ya los había aplicado así y el dueño no los tocó, manda el borrador (cambiaron los generales)
+        if (prev && K.every(function (k) { return n(va[k]) === n(prev[k]); })) return null;
+        return { cs: n(va.cs), ind: n(va.ind), util: n(va.util) };
     }
 
     /**
@@ -728,7 +780,7 @@
     }
     var TIT_FILA = { mat: 'materiales', mo: 'mano de obra', eq: 'equipo', sub: 'subcontratos' };
 
-    var api = { CONDICIONES: CONDICIONES, NOMBRE_CONDICION: NOMBRE_CONDICION, editarManual: editarManual, textoCaracteristicas: textoCaracteristicas, fijarCaracteristicas: fijarCaracteristicas, itemSospechoso: itemSospechoso, AVISO_COMPONENTE: AVISO_COMPONENTE, normalizar: normalizar, confirmarSupuestos: confirmarSupuestos, confirmarItem: confirmarItem, supuestosPendientes: supuestosPendientes, cantidadGeometria: cantidadGeometria, aplicarAlPresupuesto: aplicarAlPresupuesto, vacio: vacio, validarOrigen: validarOrigen, armarFila: armarFila, aplicarOperaciones: aplicarOperaciones,
+    var api = { CONDICIONES: CONDICIONES, NOMBRE_CONDICION: NOMBRE_CONDICION, editarManual: editarManual, textoCaracteristicas: textoCaracteristicas, fijarCaracteristicas: fijarCaracteristicas, itemSospechoso: itemSospechoso, AVISO_COMPONENTE: AVISO_COMPONENTE, normalizar: normalizar, confirmarSupuestos: confirmarSupuestos, confirmarItem: confirmarItem, supuestosPendientes: supuestosPendientes, cantidadGeometria: cantidadGeometria, aplicarAlPresupuesto: aplicarAlPresupuesto, recargosAMano: recargosAMano, utilParaPu: utilParaPu, vacio: vacio, validarOrigen: validarOrigen, armarFila: armarFila, aplicarOperaciones: aplicarOperaciones,
         calcularTotales: calcularTotales, resumen: resumen, aItemsPresupuesto: aItemsPresupuesto, MEDIDAS: MEDIDAS, TIPOS_FILA: TIPOS_FILA };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else global.AgenteBorrador = api;
