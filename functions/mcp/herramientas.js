@@ -544,6 +544,67 @@ const HERRAMIENTAS = [
     },
     {
         def: {
+            name: "calcular_recargo_para_precio",
+            title: "Utilidad para llegar a un precio",
+            description: "Calcula qué UTILIDAD (%) le hace falta a un ítem para llegar a un precio objetivo, con sus cargas sociales e indirectos actuales. NO cambia nada: es para mostrarle al dueño. Si el dueño la aprueba, se pone con armar_borrador → item {id, recargos: {util, origen: \"dueño:<id>\"}} y se aplica. Con conv, el ítem del borrador (id de ver_borrador); sin conv, el del presupuesto (n o id). por m2: precio por metro cuadrado (si el ítem no va en m², pasá m2_por_unidad). con_impuestos: el precio objetivo incluye IVA 13% + IT 3% (como en el PDF con impuestos); sin descuento global.",
+            inputSchema: { type: "object", properties: {
+                cid: P_CID, pid: P_PID,
+                conv: { type: "string", description: "Opcional: conversación del borrador. Sin conv, el presupuesto aplicado." },
+                item: { type: "string", description: "Con conv: id del ítem del borrador. Sin conv: n o id del ítem del presupuesto." },
+                precio_objetivo: { type: "number", description: "Precio al que tiene que llegar (Bs), por m2 o por unidad." },
+                por: { type: "string", enum: ["m2", "und"], description: "m2: el precio es por metro cuadrado. und: por la unidad del ítem." },
+                con_impuestos: { type: "boolean", description: "true: el precio objetivo ya incluye IVA 13% + IT 3%." },
+                m2_por_unidad: { type: "number", description: "Solo con por m2 si la unidad del ítem no es m²: m² que tiene una unidad (ej. un bastidor de 2 × 1,5 m = 3)." },
+            }, required: ["cid", "pid", "item", "precio_objetivo", "por"] },
+            annotations: { readOnlyHint: true },
+        },
+        async correr(almacen, uid, e) {
+            await proyecto(almacen, e, !!e.conv, false);
+            const LX = require("../agente/compartido/lector-3d.js");
+            let it, apu, de;
+            if (e.conv) {
+                const b = await acotar(almacen, RUTAS.agente(e.cid, e.pid)).leer(`${R.raizConv(e.cid, e.pid, e.conv)}/borrador`);
+                if (!b) falla("esta cotización no tiene borrador");
+                const nb = B.normalizar(b); B.calcularTotales(nb, null);
+                nb.capitulos.forEach((c) => c.items.forEach((x) => { if (x.id === e.item) it = x; }));
+                if (!it) falla(`no hay un ítem ${e.item} en el borrador (mirá ver_borrador)`);
+                const ri = it.recargos || nb.recargos || {};
+                apu = { mat: it.apu.mat, mo: it.apu.mo, eq: it.apu.eq, sub: it.apu.sub, cs: ri.cs, ind: ri.ind, util: ri.util, signo: it.signo === "negativo" ? -1 : 1 };
+                de = it.recargos ? "propios del ítem" : "generales del borrador";
+            } else {
+                const pres = (await acotar(almacen, RUTAS.presupuesto(e.cid, e.pid)).leer(`proyectos/${e.cid}/${e.pid}/presupuesto`)) || {};
+                const todas = V.comoLista(pres.items);
+                const k = todas.findIndex((x, i) => x && (String(i) === String(e.item) || (x.id && x.id === e.item)));
+                it = todas[k];
+                if (!it || it.type === "chapter" || !it.apu) falla(`no hay un ítem ${e.item} con APU en el presupuesto (mirá ver_presupuesto)`);
+                apu = Object.assign({}, it.apu, { mat: lista(it.apu.mat), mo: lista(it.apu.mo), eq: lista(it.apu.eq), sub: lista(it.apu.sub) });
+                de = "del APU del presupuesto";
+            }
+            const objetivo = Number(e.precio_objetivo);
+            if (!(objetivo > 0)) falla("precio_objetivo tiene que ser mayor a 0");
+            const und = String(it.und || "").toLowerCase().replace(/\s/g, "");
+            let factor = 1;
+            if (e.por === "m2" && !/^(m2|m²|mt2|mts2)$/.test(und)) {
+                factor = Number(e.m2_por_unidad);
+                if (!(factor > 0)) falla(`el ítem va en "${it.und || "sin unidad"}", no en m²: pasá m2_por_unidad (m² de una unidad) para calcular por m2`);
+            }
+            const imp = e.con_impuestos === true ? 1.16 : 1;
+            const puObjetivo = objetivo * factor / imp;
+            const util = B.utilParaPu(apu, puObjetivo);
+            if (util == null) falla("el APU del ítem da 0: no se puede calcular la utilidad");
+            const puActual = LX.calcPu(apu);
+            const puNuevo = LX.calcPu(Object.assign({}, apu, { util }));
+            const r2 = (x) => Math.round(x * 100) / 100;
+            return { item: it.desc, unidad: it.und, recargos_actuales: { cs: apu.cs, ind: apu.ind, util: apu.util, de },
+                pu_actual: puActual, precio_actual: { [`por_${e.por}`]: r2(puActual / factor * imp), con_impuestos: imp > 1 },
+                utilidad_necesaria: util, pu_con_esa_utilidad: puNuevo, precio_resultante: { [`por_${e.por}`]: r2(puNuevo / factor * imp), con_impuestos: imp > 1 },
+                aviso: util < 0 ? "La utilidad sale NEGATIVA: a ese precio el ítem da pérdida con sus costos e indirectos actuales." : undefined,
+                redondeo: r2(puNuevo / factor * imp) !== r2(objetivo) ? `El pu se redondea a centavos, así que el precio queda en ${r2(puNuevo / factor * imp)} (no exactamente ${r2(objetivo)}).` : undefined,
+                nota: "No se aplicó nada. Si el dueño la aprueba: armar_borrador → op item {id, recargos: {util, origen: \"dueño:<id>\"}} → aplicar_al_presupuesto." };
+        },
+    },
+    {
+        def: {
             name: "nueva_version",
             title: "Nueva versión de una cotización",
             description: "Crea una VERSIÓN nueva del presupuesto (ej. \"V2 – económica\") y una conversación nueva del agente para ajustarla, sin perder la anterior. NO copia ítems por defecto: items_a_copiar \"ninguno\" (por defecto) = la versión nace VACÍA y sus ítems son los que apliques con aplicar_al_presupuesto desde el borrador de la conversación nueva (así no se duplican); \"todos\" = copia la versión de trabajo entera; o la lista de ítems (n o id, de ver_presupuesto) a copiar, con sus capítulos. Preguntale al dueño qué ítems pasan si no está claro. Lo copiado (capítulos, ítems, APU, características e imágenes; sin lo de producción ni licitaciones) queda en una versión BORRADOR, que no suma al total ni sale en el PDF hasta que el dueño la active o la apruebe (activar_version / aprobar_version). En el agente: copia el borrador de esta conversación con ids nuevos, que son los mismos de las filas copiadas, así aplicar_al_presupuesto desde la conv nueva actualiza ESA versión (no toca la anterior ni duplica). Se copian los mensajes del dueño, así sus orígenes dueño:<id> siguen valiendo. Los capítulos no se renombran.",
@@ -679,6 +740,8 @@ const HERRAMIENTAS = [
             }
             return { ok: true, agregados: r.agregados, actualizados: r.actualizados, total_borrador: nb.total, respaldo: `respaldos_agente/${dia}/${respaldo}`, version_anterior: anterior, version: enVersion,
                 no_aplicados_por_supuestos: pendientes.length ? pendientes : undefined,
+                recargos_conservados: r.recargos_conservados.length ? { items: r.recargos_conservados.map((x) => ({ id: x.id, desc: x.desc, recargos: `${x.recargos.cs}/${x.recargos.ind}/${x.recargos.util} % cs/ind/util`, pu: x.pu })),
+                    nota: "Estos ítems tenían recargos puestos a mano en la app: se conservaron (el borrador no traía recargos propios para ellos). Contale al dueño. Si quiere cambiarlos: armar_borrador → item con recargos {cs, ind, util, origen: dueño:<id>} y aplicar de nuevo." } : undefined,
                 aviso: "Si el dueño tiene el presupuesto abierto en la app, que lo recargue antes de editarlo (si no, su pantalla vieja puede pisar estos cambios)." };
         },
     },

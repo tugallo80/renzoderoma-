@@ -1403,6 +1403,74 @@ prueba('generar_pdf_presupuesto con version: la V2 no activa, sin activarla ni t
     ent.almacen.subirArchivo = sube;
 });
 
+prueba('recargos POR ÍTEM en el op item (dueño:), en el resumen, al aplicar (APU + PDF), recargos a mano conservados y calcular_recargo_para_precio', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const ab = await ok(ent, 'abrir_cotizacion', { ...P, titulo: 'Bastidores' });
+    const C = { ...P, conv: ab.conv };
+    const m = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'Bastidor de firmas 10 m2 y faldón 6 m2, MDF y carpintería; cs 20, ind 10; bastidor con 25 de utilidad y faldón con 12' });
+    const base = [{ op: 'recargos', cs: 20, ind: 10, util: 50, origen: m.origen }, { op: 'capitulo', nombre: 'Bastidores' }];
+    const item = (desc, util) => [
+        { op: 'item', capitulo: 'Bastidores', desc, und: 'm2', cant: 10, cant_origen: m.origen, caracteristicas: [{ texto: 'Bastidor con lona impresa' }], recargos: util == null ? undefined : { util, origen: m.origen } },
+        { op: 'fila', item: desc, tipo: 'mat', d: 'MDF', clave: 'MDF_18', q: 0.1, origen_q: m.origen },
+        { op: 'fila', item: desc, tipo: 'mo', d: 'Carpintería', clave: 'CARPINTERIA', q: 1, origen_q: m.origen },
+    ];
+    const r = await ok(ent, 'armar_borrador', { ...C, operaciones: [...base, ...item('Bastidor de firmas', 25), ...item('Faldón bastidor con lona', 12), ...item('Toldo general')] });
+    assert.equal(r.rechazadas.length, 0, JSON.stringify(r.rechazadas));
+    let its = (await ok(ent, 'ver_borrador', C)).capitulos[0].items;
+    const [bf, fa, to] = its;
+    // directo = 25 (MDF 0,1 × 250) + 80 × 1,2 (MO + cs 20 %) = 121; × 1,10 ind
+    assert.equal(bf.pu, 166.38); assert.equal(fa.pu, 149.07); assert.equal(to.pu, 199.65);   // 133,1 × 1,25 / 1,12 / 1,50
+    assert.match(bf.recargos, /^20\/10\/25 % cs\/ind\/util \(propios del ítem\)$/);
+    assert.match(to.recargos, /^20\/10\/50 % cs\/ind\/util \(generales\)$/);
+    // sin dueño: se rechaza con motivo
+    const sinDueno = await ok(ent, 'armar_borrador', { ...C, operaciones: [{ op: 'item', id: to.id, recargos: { util: 5, origen: 'supuesto:barato' } }] });
+    assert.match(sinDueno.rechazadas[0].motivo, /los decide el dueño/);
+    // null: vuelve a los generales
+    await ok(ent, 'armar_borrador', { ...C, operaciones: [{ op: 'item', id: to.id, recargos: { util: 7, origen: m.origen } }] });
+    assert.equal((await ok(ent, 'ver_borrador', C)).capitulos[0].items[2].pu, 142.42);
+    await ok(ent, 'armar_borrador', { ...C, operaciones: [{ op: 'item', id: to.id, recargos: null }] });
+    assert.equal((await ok(ent, 'ver_borrador', C)).capitulos[0].items[2].pu, 199.65);
+    // calcular_recargo_para_precio: Bs 220/m² facturado (con IVA+IT) → utilidad necesaria, sin aplicar nada
+    const antes = JSON.stringify(ent.almacen.datos.proyectos.cliDemo.proyDemo.agente);
+    const calc = await ok(ent, 'calcular_recargo_para_precio', { ...C, item: bf.id, precio_objetivo: 220, por: 'm2', con_impuestos: true });
+    assert.equal(calc.recargos_actuales.util, 25); assert.equal(calc.recargos_actuales.de, 'propios del ítem');
+    assert.equal(calc.utilidad_necesaria, 42.4907);   // 220 / 1,16 = 189,66 → 189,66 / 133,1 − 1
+    assert.ok(Math.abs(calc.precio_resultante.por_m2 - 220) <= 0.01); assert.match(calc.redondeo || 'exacto', /centavos|exacto/);
+    assert.equal(JSON.stringify(ent.almacen.datos.proyectos.cliDemo.proyDemo.agente), antes, 'no cambia nada');
+    assert.match((await llamar(ent, 'calcular_recargo_para_precio', { ...C, item: bf.id, precio_objetivo: 220, por: 'm2' })).texto, /utilidad_necesaria/);
+    // aplicar: el APU del presupuesto lleva los recargos de cada ítem (el campo que edita la app)
+    const si = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'aplicalo' });
+    await ok(ent, 'aplicar_al_presupuesto', { ...C, confirmacion: si.origen });
+    const pres = () => ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto.items;
+    const enP = (id) => pres().find((x) => x && x.id === id);
+    assert.deepEqual([enP(bf.id).apu.cs, enP(bf.id).apu.ind, enP(bf.id).apu.util, enP(bf.id).pu], [20, 10, 25, 166.38]);
+    assert.deepEqual([enP(fa.id).apu.util, enP(fa.id).pu], [12, 149.07]);
+    assert.deepEqual([enP(to.id).apu.util, enP(to.id).pu], [50, 199.65]);
+    // el PDF muestra esos precios
+    const pdf = await ok(ent, 'generar_pdf_presupuesto', P);
+    const pdfBuf = [...ent.almacen.archivos.entries()].find(([k]) => k.startsWith('documentos/cliDemo/proyDemo/'))[1].buf;
+    if (process.env.PDF_SALIDA) (await import('node:fs')).writeFileSync(process.env.PDF_SALIDA, pdfBuf);   // para revisarlo a ojo
+    const txt = pdfBuf.toString('latin1');
+    assert.ok(pdf.url && txt.includes('166,38') && txt.includes('149,07') && txt.includes('199,65'), 'el PDF con los pu de cada ítem');
+    // el dueño cambia A MANO en la app la utilidad del toldo; al re-aplicar sin recargos propios, se conservan los de la app
+    enP(to.id).apu.util = 40; enP(to.id).pu = 186.34;
+    const si2 = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'aplicalo de nuevo' });
+    const ap2 = await ok(ent, 'aplicar_al_presupuesto', { ...C, confirmacion: si2.origen });
+    assert.equal(enP(to.id).apu.util, 40); assert.equal(enP(to.id).pu, 186.34);
+    assert.equal(ap2.recargos_conservados.items.length, 1); assert.match(ap2.recargos_conservados.items[0].recargos, /20\/10\/40/);
+    assert.equal(enP(bf.id).apu.util, 25, 'los que no tocó siguen igual');
+    // y si el borrador trae recargos propios para ese ítem, mandan los del borrador
+    await ok(ent, 'armar_borrador', { ...C, operaciones: [{ op: 'item', id: to.id, recargos: { util: 7, origen: m.origen } }] });
+    const si3 = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'aplicalo con 7' });
+    const ap3 = await ok(ent, 'aplicar_al_presupuesto', { ...C, confirmacion: si3.origen });
+    assert.equal(enP(to.id).apu.util, 7); assert.equal(ap3.recargos_conservados, undefined);
+    // sin conv: sobre el presupuesto aplicado
+    const calcP = await ok(ent, 'calcular_recargo_para_precio', { ...P, item: to.id, precio_objetivo: 150, por: 'und' });
+    assert.equal(calcP.recargos_actuales.util, 7); assert.ok(Math.abs(calcP.precio_resultante.por_und - 150) <= 0.01);
+    assert.match((await llamar(ent, 'calcular_recargo_para_precio', { ...P, item: 'itExistente', precio_objetivo: 900, por: 'm2' })).texto, /m2_por_unidad/);
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
 prueba('token de servicio (oficina): formato, secreto, 32 herramientas (sin asignar ni borrar de la base); todos los clientes o una lista', async () => {

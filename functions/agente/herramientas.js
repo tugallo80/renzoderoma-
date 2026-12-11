@@ -241,6 +241,7 @@ Operaciones (campo "op"):
 - quitar {item} | {item, tipo, fila: n} | {capitulo}.
 - recargos {cs, ind, util, origen}: cargas sociales, indirectos y utilidad en %; origen "base:presupuesto/recargos" (los del presupuesto) o "dueño:<mensaje>". Si no se cargan, se usan los del presupuesto.
   · Con item: recargos de ESE ítem solo (el dueño lo dejó con recargos distintos; ej. lo que ya tenía en el presupuesto). Lo que no se da sale de los generales. Con item y sin cs/ind/util (y origen dueño:), vuelve a los generales.
+- recargos en item/item_desde_3d: {cs, ind, util, origen: "dueño:<id>"} → recargos PROPIOS de ese ítem (lo que no se da sale de los generales); null = vuelve a los generales. Solo con origen dueño: (los recargos los decide el dueño). Cada ítem del resumen dice qué recargos usa (propios o generales) y su pu. Al aplicar, quedan en el APU del ítem del presupuesto (lo mismo que el dueño cambia a mano en la app); si en la app el dueño ya les había puesto recargos a mano y el borrador no trae propios, se conservan los de la app.
 "item" en fila/quitar: id del ítem o su descripción exacta.`,
             input_schema: {
                 type: "object",
