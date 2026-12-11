@@ -240,6 +240,7 @@ Operaciones (campo "op"):
 - confirmar_supuestos {item?, confirmacion: dueño:<mensaje>}: cuando el dueño acepta tu propuesta (sin item: todos).
 - quitar {item} | {item, tipo, fila: n} | {capitulo}.
 - recargos {cs, ind, util, origen}: cargas sociales, indirectos y utilidad en %; origen "base:presupuesto/recargos" (los del presupuesto) o "dueño:<mensaje>". Si no se cargan, se usan los del presupuesto.
+  · Con item: recargos de ESE ítem solo (el dueño lo dejó con recargos distintos; ej. lo que ya tenía en el presupuesto). Lo que no se da sale de los generales. Con item y sin cs/ind/util (y origen dueño:), vuelve a los generales.
 "item" en fila/quitar: id del ítem o su descripción exacta.`,
             input_schema: {
                 type: "object",

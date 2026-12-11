@@ -282,11 +282,13 @@ const HERRAMIENTAS = [
             title: "Ver presupuesto",
             description: "Muestra el presupuesto de un proyecto tal como está en la app: capítulos, ítems (n = posición, id, nombre, cantidad, unidad, PU, total, si está apagado o es del agente) y el total. Si el proyecto tiene versiones, muestra la lista (nombre, estado: borrador/activa/aprobada/archivada, total) y las filas de la versión de trabajo (la aprobada; si no hay, la activa), salvo que pidas otra con \"version\" (su version_id, o \"todas\"). n es siempre la posición real en el presupuesto. Con \"item\" (n o id) trae además el APU de ese ítem (filas mat/mo/eq/sub con su origen) y sus características.",
             inputSchema: { type: "object", properties: { cid: P_CID, pid: P_PID, item: { type: "string", description: "Opcional: n (posición) o id del ítem para ver su APU." },
-                version: { type: "string", description: "Opcional: version_id a mostrar, o \"todas\". Por defecto, la versión de trabajo." } }, required: ["cid", "pid"] },
+                version: { type: "string", description: "Opcional: version_id a mostrar, o \"todas\". Por defecto, la versión de trabajo." },
+                version_id: { type: "string", description: "Lo mismo que \"version\" (id de la versión a mostrar)." } }, required: ["cid", "pid"] },
             annotations: { readOnlyHint: true },
         },
         async correr(almacen, uid, e) {
             const nombre = await proyecto(almacen, e, false);
+            if (!e.version && e.version_id) e = Object.assign({}, e, { version: e.version_id });
             const al = acotar(almacen, RUTAS.presupuesto(e.cid, e.pid));
             const estado = await al.leer(`proyectos/${e.cid}/${e.pid}/estado`);
             const pres = (await al.leer(`proyectos/${e.cid}/${e.pid}/presupuesto`)) || {};
@@ -516,10 +518,11 @@ const HERRAMIENTAS = [
         def: {
             name: "nueva_version",
             title: "Nueva versión de una cotización",
-            description: "Crea una VERSIÓN nueva del presupuesto (ej. \"V2 – económica\") y una conversación nueva del agente para ajustarla, sin perder la anterior. En el presupuesto: copia la versión de trabajo entera (capítulos, ítems, APU, características e imágenes; sin lo de producción ni licitaciones) como versión BORRADOR, que no suma al total ni sale en el PDF hasta que el dueño la active o la apruebe (activar_version / aprobar_version). En el agente: copia el borrador de esta conversación con ids nuevos, que son los mismos de las filas copiadas, así aplicar_al_presupuesto desde la conv nueva actualiza ESA versión (no toca la anterior ni duplica). Se copian los mensajes del dueño, así sus orígenes dueño:<id> siguen valiendo. Los capítulos no se renombran.",
+            description: "Crea una VERSIÓN nueva del presupuesto (ej. \"V2 – económica\") y una conversación nueva del agente para ajustarla, sin perder la anterior. Con copiar_items: false la versión nace VACÍA y sus ítems entran recién con aplicar_al_presupuesto desde el borrador (usalo cuando la conversación ya trae su propio borrador para esta versión: si no, la copia más el borrador aplicado duplican los ítems). Por defecto (copiar_items: true), en el presupuesto: copia la versión de trabajo entera (capítulos, ítems, APU, características e imágenes; sin lo de producción ni licitaciones) como versión BORRADOR, que no suma al total ni sale en el PDF hasta que el dueño la active o la apruebe (activar_version / aprobar_version). En el agente: copia el borrador de esta conversación con ids nuevos, que son los mismos de las filas copiadas, así aplicar_al_presupuesto desde la conv nueva actualiza ESA versión (no toca la anterior ni duplica). Se copian los mensajes del dueño, así sus orígenes dueño:<id> siguen valiendo. Los capítulos no se renombran.",
             inputSchema: conProyecto({ type: "object", properties: {
                 titulo: { type: "string", maxLength: 60, description: "Nombre de la versión, ej. \"V2 – económica\"." },
                 nota: { type: "string", maxLength: 300, description: "Opcional: qué cambia en esta versión." },
+                copiar_items: { type: "boolean", description: "Por defecto true: copia los ítems de la versión de trabajo. false: versión vacía; los ítems llegan al aplicar el borrador de la conversación nueva." },
                 idempotencia: { type: "string", minLength: 6, maxLength: 200, description: "Opcional: clave única del pedido (repetirla no crea otra versión)." },
             }, required: ["titulo"] }, true),
             annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
@@ -559,14 +562,14 @@ const HERRAMIENTAS = [
             const pres = (await al.leer(`proyectos/${e.cid}/${e.pid}/presupuesto`)) || {};
             const todas = V.comoLista(pres.items);
             const desde = V.deTrabajo(pres.versiones, todas);
-            const conFilas = V.filas(todas, desde).length > 0;
+            const conFilas = e.copiar_items !== false && V.filas(todas, desde).length > 0;
             const ver = await operarVersiones(almacen, uid, { cid: e.cid, pid: e.pid, op: conFilas ? "duplicar" : "crear", desde: conFilas ? desde : undefined, nombre: titulo,
                 nota: e.nota || `Desde Claude (conversación ${conv})`, conv, mapa_ids: mapaIds, idempotencia: e.idempotencia ? `nueva_version-${e.idempotencia}` : `nueva_version-${conv}` });
             await al.actualizar(`${raiz}/conversaciones_meta/${conv}`, { titulo, titulo_auto: false, origen: "claude", basada_en: e.conv, version_base: versionBase, version_id: ver.version_id, espacio: await ESP.espacioProyecto(almacen, e.cid, e.pid) });
             return { conv, titulo, basada_en: e.conv, version_base: versionBase, borrador: B.resumen(nb),
-                version_presupuesto: { version_id: ver.version_id, nombre: ver.nombre, estado: "borrador", copia_de: conFilas ? desde : undefined, filas_copiadas: ver.copiadas, respaldo: ver.respaldo },
+                version_presupuesto: { version_id: ver.version_id, nombre: ver.nombre, estado: "borrador", copia_de: conFilas ? desde : undefined, filas_copiadas: ver.copiadas || 0, vacia: !conFilas || undefined, respaldo: ver.respaldo },
                 versiones: (ver.versiones || []).map((v) => ({ version_id: v.id, nombre: v.nombre, estado: v.estado, total: r2(v.total) })),
-                siguiente: "Usá esta conv en el resto del chat. Ajustá con armar_borrador (los ids de ítems son nuevos: están en el borrador). Cuando el dueño diga \"aplicalo\", aplicar_al_presupuesto: entra en esta versión. La versión nueva NO suma hasta que el dueño la active (activar_version) o la apruebe (aprobar_version)." };
+                siguiente: `Usá esta conv en el resto del chat. Ajustá con armar_borrador (los ids de ítems son nuevos: están en el borrador). Cuando el dueño diga "aplicalo", aplicar_al_presupuesto: entra en esta versión${conFilas ? "" : " (está vacía: sus ítems son los que apliques)"}. La versión nueva NO suma hasta que el dueño la active (activar_version) o la apruebe (aprobar_version).` };
         },
     },
     {
@@ -640,11 +643,12 @@ const HERRAMIENTAS = [
         def: {
             name: "proponer_apagar_items",
             title: "Proponer apagar o prender ítems",
-            description: "Paso 1 de 2 para apagar (o volver a prender) ítems del presupuesto con el ojo: un ítem apagado no suma al total ni sale en el PDF, pero NO se borra. No cambia nada: guarda una PROPUESTA con la lista exacta (n, nombre, estado actual) y devuelve su id. Mostrale la lista al dueño; si dice que sí, registrá su mensaje y llamá confirmar_propuesta con el id. Vence en 24 h.",
+            description: "Paso 1 de 2 para apagar (o volver a prender) ítems del presupuesto con el ojo: un ítem apagado no suma al total ni sale en el PDF, pero NO se borra. Sirve para cualquier versión, también una que no es la activa: con version_id, los ítems se buscan en esa versión (y items [\"todos\"] toma todos los ítems de esa versión). No cambia nada: guarda una PROPUESTA con la lista exacta (n, nombre, estado actual) y devuelve su id. Mostrale la lista al dueño; si dice que sí, registrá su mensaje y llamá confirmar_propuesta con el id. Vence en 24 h.",
             inputSchema: { type: "object", properties: {
                 cid: P_CID, pid: P_PID,
-                items: { type: "array", items: { type: "string" }, description: "n (posición) o id de cada ítem del presupuesto (hasta 100)." },
+                items: { type: "array", items: { type: "string" }, description: "n (posición) o id de cada ítem del presupuesto (hasta 100). Con version_id, [\"todos\"] = todos los ítems de esa versión." },
                 accion: { type: "string", enum: ["apagar", "prender"], description: "Por defecto apagar." },
+                version_id: { type: "string", description: "Opcional: versión del presupuesto (de ver_presupuesto → versiones) donde están los ítems; puede ser una que no es la activa." },
                 motivo: { type: "string", maxLength: 300, description: "Ej. \"reemplazados por la Versión 2 – económica\"." },
             }, required: ["cid", "pid", "items", "motivo"] },
             annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
@@ -654,13 +658,23 @@ const HERRAMIENTAS = [
             const al = acotar(almacen, RUTAS.aplicar(e.cid, e.pid));
             const prender = e.accion === "prender";
             if (!e.items.length || e.items.length > 100) falla("items: de 1 a 100");
-            const items = lista(await al.leer(`proyectos/${e.cid}/${e.pid}/presupuesto/items`));
+            const items = V.comoLista(await al.leer(`proyectos/${e.cid}/${e.pid}/presupuesto/items`));   // con huecos: n = posición real (la de ver_presupuesto)
+            let refs = e.items, deVersion = null, vVer = null;
+            if (e.version_id) {
+                const pres = { versiones: await al.leer(`proyectos/${e.cid}/${e.pid}/presupuesto/versiones`) };
+                vVer = pres.versiones ? V.buscar(pres.versiones, String(e.version_id), items) : null;
+                if (!vVer) falla(`no existe la versión ${e.version_id} (mirá ver_presupuesto → versiones)`);
+                deVersion = new Set(V.filas(items, String(e.version_id)).filter((f) => f.item && f.item.type !== "chapter").map((f) => f.n));
+                if (refs.length === 1 && String(refs[0]).toLowerCase() === "todos") refs = [...deVersion].map(String);
+                if (!refs.length) falla(`la versión ${e.version_id} no tiene ítems`);
+                if (refs.length > 100) falla("items: de 1 a 100");
+            } else if (refs.some((r) => String(r).toLowerCase() === "todos")) falla("\"todos\" necesita version_id");
             const cambios = [], sinCambio = [];
             const vistos = {};
-            e.items.forEach((ref) => {
-                const k = items.findIndex((x, i) => String(i) === String(ref) || (x && x.id && x.id === ref));
+            refs.forEach((ref) => {
+                const k = items.findIndex((x, i) => (String(i) === String(ref) || (x && x.id && x.id === ref)) && (!deVersion || deVersion.has(i)));
                 const it = items[k];
-                if (!it || it.type === "chapter") falla(`no hay un ítem ${ref} en el presupuesto`);
+                if (!it || it.type === "chapter") falla(deVersion ? `no hay un ítem ${ref} en la versión ${e.version_id}` : `no hay un ítem ${ref} en el presupuesto`);
                 if (vistos[k]) return;
                 vistos[k] = true;
                 const activo = it.activo !== false;
@@ -669,9 +683,9 @@ const HERRAMIENTAS = [
             });
             if (!cambios.length) return { propuesta: null, aviso: `Esos ítems ya están ${prender ? "prendidos" : "apagados"}: no hay nada que proponer.` };
             const ahora = almacen.ahora();
-            const id = await al.agregar(`proyectos/${e.cid}/${e.pid}/agente/propuestas`, { tipo: prender ? "prender_items" : "apagar_items", items: cambios, motivo: String(e.motivo).slice(0, 300), creada: ahora, vence: ahora + 24 * 3600 * 1000, estado: "pendiente", uid });
+            const id = await al.agregar(`proyectos/${e.cid}/${e.pid}/agente/propuestas`, { tipo: prender ? "prender_items" : "apagar_items", items: cambios, motivo: String(e.motivo).slice(0, 300), version_id: e.version_id ? String(e.version_id) : null, creada: ahora, vence: ahora + 24 * 3600 * 1000, estado: "pendiente", uid });
             const verbo = prender ? "Prender" : "Apagar";
-            return { propuesta: id, cambios: cambios.map((x) => `${verbo} n ${x.n} «${x.desc}» (Bs ${x.total})`), ya_estaban: sinCambio.length ? sinCambio.map((x) => `n ${x.n} «${x.desc}»`) : undefined,
+            return { propuesta: id, version: vVer ? { version_id: String(e.version_id), nombre: vVer.nombre, estado: vVer.estado } : undefined, cambios: cambios.map((x) => `${verbo} n ${x.n} «${x.desc}» (Bs ${x.total})`), ya_estaban: sinCambio.length ? sinCambio.map((x) => `n ${x.n} «${x.desc}»`) : undefined,
                 efecto_en_total: r2(cambios.reduce((a, x) => a + x.total, 0) * (prender ? 1 : -1)),
                 como_confirmar: `Mostrale esta lista al dueño (propuesta ${id}). Si dice que sí, registrá su respuesta con registrar_mensaje_del_dueno y llamá confirmar_propuesta {propuesta: "${id}", confirmacion: "dueño:<id>"}. Nada cambió todavía.` };
         },
@@ -710,7 +724,7 @@ const HERRAMIENTAS = [
             if (!tomada.ok || !tomada.valor || tomada.valor.estado !== "aplicando") falla("la propuesta ya se está aplicando o se aplicó");
             const rutaItems = `proyectos/${e.cid}/${e.pid}/presupuesto/items`;
             const crudo = await al.leer(rutaItems);
-            const items = lista(crudo);
+            const items = V.comoLista(crudo);   // con huecos: n = posición real; al escribir no se corre nada
             const distinto = prop.items.filter((x) => { const it = items[x.n]; return !it || (it.desc || "") !== x.desc || (it.id || null) !== x.id; });
             if (distinto.length) {
                 await al.actualizar(rutaP, { estado: "vencida", motivo_vencida: "el presupuesto cambió" });
@@ -719,7 +733,7 @@ const HERRAMIENTAS = [
             const dia = new Date(ahora - 4 * 3600 * 1000).toISOString().slice(0, 10);
             const respaldo = await al.agregar(`respaldos_agente/${dia}`, { ruta: rutaItems, antes: JSON.stringify(crudo), motivo: `confirmar_propuesta ${e.propuesta} (${prop.tipo})`, fecha: ahora, uid });
             const activo = prop.tipo === "prender_items";
-            const nuevos = items.map((x, i) => (prop.items.some((p) => p.n === i) ? Object.assign({}, x, { activo }) : x));
+            const nuevos = items.map((x, i) => (x && prop.items.some((p) => p.n === i) ? Object.assign({}, x, { activo }) : x));
             await al.escribir(rutaItems, JSON.parse(JSON.stringify(nuevos)));
             await al.actualizar(rutaP, { estado: "aplicada", aplicada: ahora, confirmacion: `dueño:${ref}`, respaldo: `respaldos_agente/${dia}/${respaldo}` });
             const texto = `${activo ? "Prendidos" : "Apagados"} ${prop.items.length} ítems del presupuesto (${prop.motivo}): ${prop.items.map((x) => `«${x.desc}»`).join(", ")}.`;
