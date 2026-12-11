@@ -81,6 +81,10 @@
         });
     }
 
+    // Anexo: debajo del logo (termina en y≈19) y arriba de la línea roja del pie (pageH − 14), con margen
+    var _ANEXO_ARRIBA = 24;
+    function _anexoLimite(doc) { return doc.internal.pageSize.getHeight() - 17; }
+
     function _pdfAddMembrete(doc, logoB64) {
         const pageW  = doc.internal.pageSize.getWidth();
         const pageH  = doc.internal.pageSize.getHeight();
@@ -246,7 +250,8 @@
             if(anexos.length > 0) {
                 doc.addPage(); doc.setFontSize(16); doc.setFont(undefined, 'bold'); doc.text("ANEXO FOTOGRÁFICO Y PLANOS", 14, 20); let py = 30;
                 for(let i=0; i<anexos.length; i++) {
-                    let it = anexos[i]; if(py > 200) { doc.addPage(); py = 20; }
+                    // (11/12) la caja entera tiene que entrar arriba de la línea roja del pie; si no, va a la hoja siguiente
+                    let it = anexos[i]; if(py + 100 > _anexoLimite(doc)) { doc.addPage(); py = _ANEXO_ARRIBA; }
                     doc.setDrawColor(200); doc.rect(14, py, 180, 100); doc.setFontSize(11); doc.setFont(undefined, 'bold'); doc.text(`${i+1}. ${it.desc}`, 16, py+10);
                     try { let b64 = await cargarImagen(it.img); if(b64) { const ratio = doc.getImageProperties(b64).width / doc.getImageProperties(b64).height; let w = 160, h = w / ratio; if(h > 80) { h = 80; w = h * ratio; } doc.addImage(b64, 'JPEG', 14 + (180-w)/2, py + 15 + (85-h)/2, w, h); } } catch(e){} py += 110;
                 }
@@ -453,7 +458,7 @@
                 let py = 28;
                 for (let i = 0; i < anexos.length; i++) {
                     let it = anexos[i];
-                    if (py > 165) { doc.addPage(); py = 20; }
+                    if (py + 120 > _anexoLimite(doc)) { doc.addPage(); py = _ANEXO_ARRIBA; }   // la caja entera arriba del pie
                     doc.setDrawColor(200); doc.setLineWidth(0.3);
                     doc.rect(14, py, 268, 120);
                     doc.setFontSize(9); doc.setFont(undefined, 'bold');
