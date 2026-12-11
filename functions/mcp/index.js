@@ -37,6 +37,7 @@ const RUTAS_MCP = [
     /^personal$/,              // buscar_trabajador / crear_licitacion (solo salen id, nombre y tipo)
     /^personal\/[^/]+(\/(tipo|especialidad|telefono|sueldo|creado_por|creado|actualizado_por))?$/,       // registrar_trabajador (alta en Personal)
     /^operaciones_idem(\/|$)/,  // idempotencia de las operaciones (functions/operaciones)
+    /^caja_chica$/, /^supervisores$/, /^cobros\/[A-Za-z0-9_-]+\/medio$/,   // ver_cobros_proyecto / ver_saldos (solo lectura: functions/mcp/cobros.js)
     /^compras_facturadas$/, /^compras$/, /^compras\/[A-Za-z0-9_-]+\/comprobante$/, /^ingresos$/, /^documentos_impuestos\/[0-9_a-]+$/,   // paquete_contador (functions/impuestos), solo lectura + caché
     /^envios_kay(\/|$)/, /^config\/envios_kay(\/|$)/, /^avisos_kay(\/|$)/, /^config\/kay_avisos$/,   // envíos de Kay (functions/envios)
 ];

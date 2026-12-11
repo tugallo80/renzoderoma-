@@ -32,7 +32,8 @@ const SERVICIOS = {
             "crear_cliente", "ver_presupuesto", "listar_cotizaciones", "nueva_version",   // clientes y cotizar (Kay, también desde la PC de Renzo)
             "aplicar_al_presupuesto", "activar_version", "aprobar_version",   // exigen la confirmación dueño:<id> de Renzo (la validan las herramientas)
             "proponer_apagar_items", "confirmar_propuesta", "proponer_eliminar_items", "confirmar_eliminacion",   // propuesta → sí de Renzo → confirmar (con respaldo)
-            "paquete_contador",   // Impuestos: paquete del mes para el contador (#407)
+            "paquete_contador",
+            "ver_cobros_proyecto", "ver_saldos",   // cobros y saldos, solo lectura   // Impuestos: paquete del mes para el contador (#407)
             "guardar_en_base",   // precios que aprueba Renzo: solo materiales y mano_obra, sin reemplaza (ver acotarHerramientas)
         ],
         clientes: null,   // null = todos los clientes; un objeto {cid: nombre} lo limita a esos

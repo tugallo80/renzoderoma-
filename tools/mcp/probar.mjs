@@ -1471,9 +1471,43 @@ prueba('recargos POR ÍTEM en el op item (dueño:), en el resumen, al aplicar (A
     assert.match((await llamar(ent, 'calcular_recargo_para_precio', { ...P, item: 'itExistente', precio_objetivo: 900, por: 'm2' })).texto, /m2_por_unidad/);
 });
 
+prueba('ver_cobros_proyecto y ver_saldos: venta, cobrado, saldo, pagos con medio, proveedores; solo lectura', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const pr = ent.almacen.datos.proyectos.cliDemo.proyDemo;   // presupuesto: 2 × 750 (el apagado no suma) = 1500
+    pr.presupuesto.impuestos = true;
+    pr.pagos = { c1_0: { monto: 800, fecha: '2026-11-02', nota: 'Anticipo 50%', cobro_id: 'c1' }, p2: { monto: 200, fecha: '2026-11-20', nota: 'a cuenta' } };
+    pr.historial_compras = { k1: { proveedor: 'Maderas SRL', total: 300, fecha: '2026-11-05', nota: 'MDF' }, k2: { proveedor: 'Anulada', total: 999, fecha: '2026-11-06', anulada: true } };
+    ent.almacen.datos.cobros = { c1: { medio: 'transferencia', monto: 800, cid: 'cliDemo' } };
+    const antes = JSON.stringify(ent.almacen.datos);
+    const r = await ok(ent, 'ver_cobros_proyecto', P);
+    assert.equal(r.venta.presupuesto_sin_impuestos, 1500); assert.equal(r.venta.presupuesto_con_impuestos, 1740);
+    assert.equal(r.venta.total_a_cobrar, 1740); assert.match(r.venta.impuestos_en_el_presupuesto, /^sí/);
+    assert.equal(r.cobrado, 1000); assert.equal(r.saldo_por_cobrar, 740);
+    assert.deepEqual(r.pagos.map((p) => [p.fecha, p.monto, p.medio, p.nota]), [['2026-11-02', 800, 'transferencia', 'Anticipo 50%'], ['2026-11-20', 200, null, 'a cuenta']]);
+    assert.equal(r.proveedores.compras, 300); assert.deepEqual(r.proveedores.detalle.map((c) => c.proveedor), ['Maderas SRL']);
+    // monto de cierre manda (igual que el panel)
+    pr.monto_cierre = 2000;
+    const c = await ok(ent, 'ver_cobros_proyecto', P);
+    assert.equal(c.venta.total_a_cobrar, 2000); assert.equal(c.saldo_por_cobrar, 1000); assert.match(c.venta.de_donde, /monto de cierre/);
+    delete pr.monto_cierre;
+    assert.match((await llamar(ent, 'ver_cobros_proyecto', { cid: 'cliDemo', pid: 'noExiste' })).texto, /no existe el proyecto/);
+    // ver_saldos: solo contratados con saldo (proyOtro está en cotización)
+    const s = await ok(ent, 'ver_saldos', { cid: 'cliDemo' });
+    assert.deepEqual(s.proyectos.map((x) => [x.pid, x.saldo]), [['proyDemo', 740]]); assert.equal(s.saldo_total, 740);
+    assert.equal((await ok(ent, 'ver_saldos', {})).saldo_total, 740);
+    assert.match((await llamar(ent, 'ver_saldos', { cid: 'noHay' })).texto, /no existe el cliente/);
+    // con todo pagado, no aparece
+    pr.pagos.p3 = { monto: 740, fecha: '2026-12-01' };
+    assert.equal((await ok(ent, 'ver_saldos', { cid: 'cliDemo' })).proyectos.length, 0);
+    delete pr.pagos.p3;
+    assert.equal(JSON.stringify(ent.almacen.datos), antes, 'no cambia nada');
+    ['ver_cobros_proyecto', 'ver_saldos'].forEach((n) => assert.equal(H.definiciones().find((d) => d.name === n).annotations.readOnlyHint, true));
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
-prueba('token de servicio (oficina): formato, secreto, 32 herramientas (sin asignar ni borrar de la base); todos los clientes o una lista', async () => {
+prueba('token de servicio (oficina): formato, secreto, 34 herramientas (sin asignar ni borrar de la base); todos los clientes o una lista', async () => {
     const SV = require('../../functions/mcp/servicio.js');
     const ent = crearEntorno();
     const STR = '-OwsVUU9wnT_iVM5jQ9S';
@@ -1498,7 +1532,7 @@ prueba('token de servicio (oficina): formato, secreto, 32 herramientas (sin asig
     const T = SV.acotarHerramientas(H, svc);
     const nombres = T.definiciones().map((d) => d.name).sort();
     assert.deepEqual(nombres, [...SV.SERVICIOS.oficina.herramientas].sort());
-    assert.equal(nombres.length, 32, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base + 2 de imágenes propias + 3 de condiciones/PDF + 8 del 10/12 + 4 de apagar/eliminar con propuesta');
+    assert.equal(nombres.length, 34, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base + 2 de imágenes propias + 3 de condiciones/PDF + 8 del 10/12 + 4 de apagar/eliminar con propuesta + 2 de cobros (solo lectura)');
     ['paquete_contador', 'activar_version', 'aprobar_version', 'aplicar_al_presupuesto', 'nueva_version', 'crear_cliente', 'ver_presupuesto', 'listar_cotizaciones'].forEach((n) => assert.ok(nombres.includes(n), n));
     for (const n of ['asignar_requerimiento', 'cambiar_estado_proyecto', 'borrar_de_base']) {
         assert.ok(!nombres.includes(n), n); assert.ok((await ll(T, n, { cid: STR, pid: 'pS' })).error, n);
