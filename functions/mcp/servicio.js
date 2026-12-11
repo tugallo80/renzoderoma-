@@ -31,6 +31,7 @@ const SERVICIOS = {
             "cambiar_impuestos", "cambiar_entrega", "generar_pdf_presupuesto",   // condiciones y PDF del presupuesto (Kay lo manda por WhatsApp)
             "crear_cliente", "ver_presupuesto", "listar_cotizaciones", "nueva_version",   // clientes y cotizar (Kay, también desde la PC de Renzo)
             "aplicar_al_presupuesto", "activar_version", "aprobar_version",   // exigen la confirmación dueño:<id> de Renzo (la validan las herramientas)
+            "proponer_apagar_items", "confirmar_propuesta", "proponer_eliminar_items", "confirmar_eliminacion",   // propuesta → sí de Renzo → confirmar (con respaldo)
             "paquete_contador",   // Impuestos: paquete del mes para el contador (#407)
             "guardar_en_base",   // precios que aprueba Renzo: solo materiales y mano_obra, sin reemplaza (ver acotarHerramientas)
         ],

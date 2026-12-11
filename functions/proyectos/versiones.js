@@ -5,8 +5,10 @@
  * versiones {cid, pid, op, …}:
  *   ver                                   → versiones con estado y total, versión de trabajo
  *   migrar                                → crea la V1 (activa) si el presupuesto no tiene versiones (no toca ítems)
- *   duplicar  {desde?, nombre, nota?}     → copia capítulos, ítems, APU, características e imágenes con ids nuevos al FINAL
- *                                           de items (no se mueve nada) en una versión nueva "borrador"
+ *   duplicar  {desde?, nombre, nota?, seleccion?} → copia capítulos, ítems, APU, características e imágenes con ids nuevos
+ *                                           al FINAL de items (no se mueve nada) en una versión nueva "borrador".
+ *                                           seleccion: [n o id] de los ítems a copiar (y sus capítulos); [] = versión vacía.
+ *                                           Sin seleccion, copia todo (compatibilidad).
  *   renombrar {version_id, nombre?, nota?}
  *   archivar / desarchivar {version_id}   → ocultar / volver a borrador (nunca se borra). La que suma no se archiva.
  *   activar   {version_id}                → la que suma (si no hay aprobada)
@@ -104,6 +106,64 @@ async function ataduras(almacen, base, items, versiones, vid) {
     return out;
 }
 
+/**
+ * Lo atado a ÍTEMS puntuales (posiciones ns): licitaciones cuyas tareas apuntan a ellos (por posición o id), cronograma
+ * (gantt/items/{n}) y producción / compras requeridas cargadas en el ítem. Para no borrar algo que ya se está usando.
+ */
+async function atadurasItems(almacen, base, items, ns) {
+    const set = new Set(ns.map(Number));
+    const ids = new Set(ns.map((n) => items[n] && items[n].id).filter(Boolean).map(String));
+    const apunta = (ref) => ref != null && ref !== "" && (ids.has(String(ref)) || (Number.isInteger(Number(ref)) && set.has(Number(ref))));
+    const out = [];
+    const lics = (await almacen.leer(`${base}/licitaciones`)) || {};
+    Object.keys(lics).forEach((lid) => {
+        const l = lics[lid];
+        if (!l || typeof l !== "object" || ["anulada", "eliminado", "rechazado"].includes(l.estado)) return;
+        Object.values(l.tareas || {}).forEach((t) => {
+            if (!t || typeof t !== "object") return;
+            const ref = [t.originIdx, t.item, t.item_idx, t.item_id].find(apunta);
+            if (ref == null) return;
+            const n = ids.has(String(ref)) ? items.findIndex((x) => x && x.id === String(ref)) : Number(ref);
+            out.push({ tipo: "licitación", n, ref: lid, nombre: l.worker_name || l.trabajador_nombre || l.titulo || lid, estado: l.estado || null });
+        });
+    });
+    const gantt = (await almacen.leer(`${base}/gantt/items`)) || {};
+    Object.keys(gantt).forEach((k) => { if (set.has(Number(k)) && gantt[k]) out.push({ tipo: "cronograma", n: Number(k), ref: k }); });
+    ns.forEach((n) => {
+        const x = items[n];
+        if (!x) return;
+        if (x.prod_resp || x.print_resp || x.prod_status || x.print_status || x.prod_entrega || x.print_entrega) out.push({ tipo: "producción", n });
+        if (x.compras_requeridas) out.push({ tipo: "compras", n });
+    });
+    // una línea por ítem y tipo
+    const vistos = new Set();
+    return out.filter((a) => { const k = `${a.tipo}|${a.n}|${a.ref || ""}`; if (vistos.has(k)) return false; vistos.add(k); return true; })
+        .map((a) => Object.assign(a, { desc: (items[a.n] && items[a.n].desc) || `ítem ${a.n}` }));
+}
+
+/**
+ * Qué se borra al eliminar los ítems ns: esos ítems y los capítulos que quedan sin ningún ítem. Se borra dejando el
+ * HUECO (null) en su posición: nada se corre, así las licitaciones y el cronograma (que apuntan por posición) siguen bien.
+ */
+function planEliminar(items, ns) {
+    const borrar = new Set(ns.map(Number));
+    const vids = V.vids(items);
+    const capitulos = [];
+    items.forEach((x, i) => {
+        if (!x || x.type !== "chapter") return;
+        let j = i + 1, tenia = false, queda = false;
+        for (; j < items.length; j++) {
+            const y = items[j];
+            if (!y || vids[j] !== vids[i]) continue;   // huecos y filas de otra versión no cortan ni cuentan
+            if (y.type === "chapter") break;
+            tenia = true;
+            if (!borrar.has(j)) queda = true;
+        }
+        if (tenia && !queda) capitulos.push(i);
+    });
+    return { items: [...borrar].sort((a, b) => a - b), capitulos };
+}
+
 async function respaldo(almacen, base, p, motivo, quien) {
     const dia = C.hoyBolivia(almacen.ahora());
     const k = await almacen.agregar(`respaldos_agente/${dia}`, { ruta: `${base}/presupuesto`, antes: JSON.stringify(p.pres.items || null),
@@ -144,17 +204,34 @@ async function operar(almacen, b, quien) {
             if (!vs[desde]) C.falla(`No existe la versión ${desde}.`, 404);
             const nombre = C.texto(b.nombre, 80) || C.falla("Falta el nombre de la versión nueva (ej. \"V2 – Ajuste cliente\").");
             const nuevo = V.nuevoId(vs);
-            const filas = V.duplicarFilas(p.items, desde, nuevo, () => almacen.nuevaClave());
+            let filas = V.duplicarFilas(p.items, desde, nuevo, () => almacen.nuevaClave());
+            let orig = V.filas(p.items, desde);
+            // seleccion: solo esos ítems (por posición n o id) y los capítulos donde están (o los capítulos elegidos)
+            if (Array.isArray(b.seleccion)) {
+                if (b.seleccion.length > 2000) C.falla("Demasiados ítems en la selección.");
+                const pide = new Set(b.seleccion.map((x) => String(x)));
+                const elegida = (o) => pide.has(String(o.n)) || (o.item && o.item.id && pide.has(String(o.item.id)));
+                const noEsta = [...pide].filter((r) => !orig.some((o) => String(o.n) === r || (o.item && o.item.id && String(o.item.id) === r)));
+                if (noEsta.length) C.falla(`No están en la versión ${vs[desde].nombre}: ${noEsta.slice(0, 10).join(", ")}.`);
+                const quedan = orig.map(() => false);
+                let cap = -1;
+                orig.forEach((o, k) => {
+                    if (o.item && o.item.type === "chapter") { cap = k; if (elegida(o)) quedan[k] = true; return; }
+                    if (elegida(o)) { quedan[k] = true; if (cap >= 0) quedan[cap] = true; }
+                });
+                filas = filas.filter((_, k) => quedan[k]);
+                orig = orig.filter((_, k) => quedan[k]);
+            }
             // mapa_ids {id viejo: id nuevo}: nueva_version del conector reusa los ids del borrador copiado, así
             // aplicar_al_presupuesto actualiza en su lugar las filas de la versión nueva (y no las duplica)
-            const orig = V.filas(p.items, desde), mapa = b.mapa_ids && typeof b.mapa_ids === "object" ? b.mapa_ids : {};
+            const mapa = b.mapa_ids && typeof b.mapa_ids === "object" ? b.mapa_ids : {};
             filas.forEach((f, k) => {
                 const o = orig[k] && orig[k].item, nuevoId = o && o.id ? mapa[o.id] : null;
                 if (!nuevoId || !/^[A-Za-z0-9_-]{1,64}$/.test(String(nuevoId))) return;
                 f.id = String(nuevoId);
                 if (b.conv && f.agente) f.agente.conv = C.texto(b.conv, 80);
             });
-            if (!filas.length) C.falla(`La versión ${vs[desde].nombre} no tiene capítulos ni ítems para copiar.`);
+            if (!filas.length && !Array.isArray(b.seleccion)) C.falla(`La versión ${vs[desde].nombre} no tiene capítulos ni ítems para copiar.`);
             resp.respaldo = await respaldo(almacen, p.base, p, `versiones: duplicar ${desde} → ${nuevo}`, quien);
             filas.forEach((f, k) => { m[`${p.base}/presupuesto/items/${p.items.length + k}`] = f; });
             vs[nuevo] = { nombre, fecha: ahora, estado: "borrador", copia_de: desde };
@@ -223,4 +300,4 @@ async function operar(almacen, b, quien) {
     });
 }
 
-module.exports = { operar, ataduras, totalProyecto, RUTAS, OPS };
+module.exports = { operar, ataduras, atadurasItems, planEliminar, totalProyecto, RUTAS, OPS };
