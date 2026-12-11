@@ -15,7 +15,7 @@ conector MCP `rubikMcp` desde la API de Anthropic, **sin login OAuth**.
   - Desde el 09/12: `poner_imagen_item`, `poner_imagen_proyecto`, `cambiar_impuestos`, `cambiar_entrega`, `generar_pdf_presupuesto`.
   - Desde el 10/12 (con el «dale» de Renzo): `crear_cliente`, `ver_presupuesto`, `listar_cotizaciones`, `nueva_version`,
     `aplicar_al_presupuesto`, `activar_version`, `aprobar_version` (estas tres siguen exigiendo `dueño:<id>`) y `paquete_contador`.
-  - **Afuera**: `asignar_requerimiento`, `borrar_de_base`, licitaciones, estados del proyecto y todo lo demás. Queda registrado como
+  - Desde el 11/12 (pedido de Renzo): **todas** las herramientas que ve su cuenta (licitaciones, pagos, compras con `registrar_compra`, estados, `borrar_de_base`…). Las que deciden cosas del dueño siguen exigiendo `dueño:<id>`; `guardar_en_base` sigue limitado a materiales y mano de obra. Queda registrado como
   `servicio:oficina`. Ve los dos espacios (Rubik y la Sociedad Rubik × Strativa) y cada cliente, proyecto, requerimiento y
   cotización trae el campo `espacio` (`rubik` | `sociedad`; `docs/sesiones/12-sociedad.md`). Para volver a limitarlo a ciertos clientes: `clientes: {cid: nombre}` en `SERVICIOS.oficina`
   (`functions/mcp/servicio.js`); hasta el 01/12 era solo STRATIVA (`-OwsVUU9wnT_iVM5jQ9S`).

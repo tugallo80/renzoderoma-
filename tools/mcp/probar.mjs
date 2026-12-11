@@ -337,9 +337,9 @@ prueba('borrar_de_base: dar de baja sin reemplazo, solo con la confirmación del
     const h = Object.values(ent.almacen.datos.base_datos.historial_cambios).find((x) => x.ruta === 'base_datos/materiales/CANTO_PVC');
     assert.equal(h.borrado.n, 'Canto PVC blanco'); assert.equal(h.confirmacion, m.origen);
     assert.ok(ent.almacen.datos.base_datos.materiales.MDF_18, 'lo demás queda');
-    // el token de la oficina no la tiene
+    // desde el 11/12 el token de la oficina también la tiene (pedido de Renzo: todas), siempre con la confirmación dueño:<id>
     const SV = require('../../functions/mcp/servicio.js');
-    assert.ok(!SV.acotarHerramientas(H, Object.assign({ nombre: 'oficina' }, SV.SERVICIOS.oficina)).definiciones().some((d) => d.name === 'borrar_de_base'));
+    assert.ok(SV.acotarHerramientas(H, Object.assign({ nombre: 'oficina' }, SV.SERVICIOS.oficina)).definiciones().some((d) => d.name === 'borrar_de_base'));
 });
 
 prueba('ajustar una cotización vieja: listar_cotizaciones y retomar la conversación principal desde un ítem', async () => {
@@ -1505,9 +1505,33 @@ prueba('ver_cobros_proyecto y ver_saldos: venta, cobrado, saldo, pagos con medio
     ['ver_cobros_proyecto', 'ver_saldos'].forEach((n) => assert.equal(H.definiciones().find((d) => d.name === n).annotations.readOnlyHint, true));
 });
 
+prueba('registrar_compra: la factura de gasolina del proyecto (egreso, gasto del proyecto, crédito fiscal, proveedor) sin duplicar', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const pedido = { ...P, proveedor: 'Surtidor Vardona', nit: '2813344018', factura: '895331', fecha: '2026-12-11', total: 349.94,
+        detalle: [{ material: 'Gasolina especial', cantidad: 50.279, unidad: 'L', precio: 6.96 }], medio_pago: 'qr', a_nombre_de: 'BALEL CARDENA S.R.L.' };
+    const r = await ok(ent, 'registrar_compra', pedido);
+    assert.ok(r.id); assert.equal(r.repetida, false); assert.match(r.credito_fiscal, /^sí/);
+    const d = ent.almacen.datos;
+    const c = d.compras[r.id];
+    assert.equal(c.total, 349.94); assert.equal(c.proyecto.pid, 'proyDemo'); assert.equal(c.pagado_con.medio, 'qr'); assert.match(c.nota, /a nombre de BALEL CARDENA S\.R\.L\./);
+    assert.equal(d.proyectos.cliDemo.proyDemo.historial_compras[r.id].total, 349.94, 'gasto del proyecto');
+    assert.equal(d.compras_facturadas[r.id].nro_factura, '895331'); assert.equal(d.compras_facturadas[r.id].nit, '2813344018');
+    assert.equal(c.factura.fecha, '2026-12-11');
+    // la misma factura otra vez: no se duplica
+    const otra = await ok(ent, 'registrar_compra', pedido);
+    assert.equal(otra.repetida, true); assert.equal(otra.id, r.id);
+    assert.equal(Object.keys(d.compras).length, 1);
+    assert.match((await llamar(ent, 'registrar_compra', { ...pedido, idempotencia: 'otro-mensaje-123' })).texto, /ya está registrada/);
+    // ver_cobros_proyecto la muestra entre los proveedores
+    assert.ok((await ok(ent, 'ver_cobros_proyecto', P)).proveedores.detalle.some((x) => x.proveedor === 'Surtidor Vardona'));
+    assert.match((await llamar(ent, 'registrar_compra', { ...P, total: 10, proveedor: 'X', factura: '1', nit: '12' })).texto, /NIT/);
+    assert.ok((await llamar(ent, 'registrar_compra', { ...P, total: 10, medio_pago: 'bitcoin' })).error);
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
-prueba('token de servicio (oficina): formato, secreto, 34 herramientas (sin asignar ni borrar de la base); todos los clientes o una lista', async () => {
+prueba('token de servicio (oficina): formato, secreto, todas las herramientas de la cuenta de Renzo; todos los clientes o una lista', async () => {
     const SV = require('../../functions/mcp/servicio.js');
     const ent = crearEntorno();
     const STR = '-OwsVUU9wnT_iVM5jQ9S';
@@ -1531,12 +1555,12 @@ prueba('token de servicio (oficina): formato, secreto, 34 herramientas (sin asig
     // la oficina hoy: todos los clientes, solo borradores
     const T = SV.acotarHerramientas(H, svc);
     const nombres = T.definiciones().map((d) => d.name).sort();
-    assert.deepEqual(nombres, [...SV.SERVICIOS.oficina.herramientas].sort());
-    assert.equal(nombres.length, 34, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base + 2 de imágenes propias + 3 de condiciones/PDF + 8 del 10/12 + 4 de apagar/eliminar con propuesta + 2 de cobros (solo lectura)');
-    ['paquete_contador', 'activar_version', 'aprobar_version', 'aplicar_al_presupuesto', 'nueva_version', 'crear_cliente', 'ver_presupuesto', 'listar_cotizaciones'].forEach((n) => assert.ok(nombres.includes(n), n));
-    for (const n of ['asignar_requerimiento', 'cambiar_estado_proyecto', 'borrar_de_base']) {
-        assert.ok(!nombres.includes(n), n); assert.ok((await ll(T, n, { cid: STR, pid: 'pS' })).error, n);
-    }
+    // desde el 11/12 (Renzo): TODAS las herramientas que ve su cuenta (licitaciones, pagos, compras…)
+    assert.equal(SV.SERVICIOS.oficina.herramientas, 'todas');
+    assert.deepEqual(nombres, H.definiciones().map((d) => d.name).sort());
+    ['registrar_compra', 'crear_licitacion', 'modificar_licitacion', 'ver_cobros_proyecto', 'cambiar_estado_proyecto', 'asignar_requerimiento'].forEach((n) => assert.ok(nombres.includes(n), n));
+    // guardar_en_base sigue acotado (solo materiales y mano de obra, sin reemplaza)
+    assert.match(String((await ll(T, 'guardar_en_base', { nodo: 'oficios', registros: [] })).json), /solo guarda materiales o mano_obra/);
     ent.almacen.datos.clientes[STR].espacio = 'sociedad';
     const lc = (await ll(T, 'listar_clientes', {})).json.clientes;
     assert.ok(lc.length >= 2, 've todos los clientes (los dos espacios)');

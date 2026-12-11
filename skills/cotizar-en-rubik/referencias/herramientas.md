@@ -153,6 +153,13 @@ corregí y reintentá; si falta un dato, preguntalo.
   Tesorería, las compras a proveedores y lo contratado/pagado a contratistas. Misma fórmula que el panel del proyecto.
 - **`ver_saldos`** `{cid?}` → saldo por cobrar de cada proyecto contratado de un cliente (o de todos), de mayor a menor.
 
+## Compras y gastos
+- **`registrar_compra`** `{cid?, pid?, proveedor, nit, factura, cuf?, fecha, total, detalle?: [{material, cantidad, unidad, precio}],
+  nota?, medio_pago, pagado_por?, a_nombre_de?, categoria?, idempotencia?}` → anota una compra o gasto con la misma regla que
+  la app y Kay: egreso, gasto del proyecto (con cid/pid), crédito fiscal si tiene número de factura, proveedor y precios.
+  Solo con lo que dice la factura o el dueño. La misma factura no se carga dos veces (`repetida`). Sin proyecto, pasá
+  `categoria` (gasto de funcionamiento). Anular: desde la app (Tesorería).
+
 ## Ejemplo corto
 
 ```

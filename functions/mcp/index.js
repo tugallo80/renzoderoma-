@@ -39,12 +39,13 @@ const RUTAS_MCP = [
     /^operaciones_idem(\/|$)/,  // idempotencia de las operaciones (functions/operaciones)
     /^caja_chica$/, /^supervisores$/, /^cobros\/[A-Za-z0-9_-]+\/medio$/,   // ver_cobros_proyecto / ver_saldos (solo lectura: functions/mcp/cobros.js)
     /^compras_facturadas$/, /^compras$/, /^compras\/[A-Za-z0-9_-]+\/comprobante$/, /^ingresos$/, /^documentos_impuestos\/[0-9_a-]+$/,   // paquete_contador (functions/impuestos), solo lectura + caché
+    ...require("../compras/api").RUTAS,   // registrar_compra (functions/mcp/compras.js): la misma regla que la app y Kay
     /^envios_kay(\/|$)/, /^config\/envios_kay(\/|$)/, /^avisos_kay(\/|$)/, /^config\/kay_avisos$/,   // envíos de Kay (functions/envios)
 ];
 /** Storage: escribe y lee las del agente (adjuntos de las cotizaciones); las de los Requerimientos solo las LEE. */
 const ARCHIVOS_MCP = ARCHIVOS_AGENTE.concat([
     /^presupuesto\/render_req_[A-Za-z0-9_-]+\.jpg$/,   // render aprobado → imagen del ítem (aprobar_render)
-], require("./imagenes-propias").ARCHIVOS, [require("../documentos").ARCHIVOS[0]], require("../licitaciones/api").ARCHIVOS, require("../impuestos").ARCHIVOS);   // comprobantes de pagos de licitaciones
+], require("./imagenes-propias").ARCHIVOS, [require("../documentos").ARCHIVOS[0]], require("../licitaciones/api").ARCHIVOS, require("../impuestos").ARCHIVOS, require("../compras/api").ARCHIVOS);   // comprobantes de pagos de licitaciones
 const ARCHIVOS_MCP_LECTURA = REQ.ARCHIVOS;
 
 const INSTRUCCIONES = `Conector de la app de Rubik Bolivia (taller de stands, mobiliario, letreros). Con él cotizás en la app del dueño, con sus reglas:

@@ -587,4 +587,4 @@ async function atender(almacen, cuerpo, quien) {
     }
 }
 
-module.exports = { CATEGORIAS, funcionamiento, atender, RUTAS, ARCHIVOS, claveProveedor, buscarProveedor, ErrorPedido };
+module.exports = { CATEGORIAS, MEDIOS, funcionamiento, atender, RUTAS, ARCHIVOS, claveProveedor, buscarProveedor, ErrorPedido };

@@ -1032,6 +1032,8 @@ HERRAMIENTAS.push(...require("./imagenes-propias")({ falla, proyecto, acotar, RU
 HERRAMIENTAS.push(...require("./presupuesto-extra")({ falla, proyecto, acotar }));
 // ---------- cobros y saldos (solo lectura, la fórmula de functions/proyectos/finanzas.js) — functions/mcp/cobros.js
 HERRAMIENTAS.push(...require("./cobros")({ falla, acotar }));
+// ---------- compras y gastos (la regla de functions/compras/api.js) — functions/mcp/compras.js
+HERRAMIENTAS.push(...require("./compras")({ falla, acotar }));
 // ---------- operar los proyectos (licitaciones…): las mismas operaciones de servidor que las pantallas — functions/mcp/operaciones.js
 HERRAMIENTAS.push(...require("./operaciones")({ falla, acotar }));
 // ---------- para el contador: Excel RCV (SIAT) + PDF con las facturas escaneadas — functions/mcp/impuestos.js
