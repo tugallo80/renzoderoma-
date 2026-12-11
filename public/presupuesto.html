@@ -632,8 +632,15 @@
     function _cargarPresCache() {
         try { const s = localStorage.getItem(_PRES_CACHE_KEY); return s ? JSON.parse(s) : null; } catch(e) { return null; } }
 
+    // HUECOS (11/12): un renglón vacío en la lista de ítems (null) rompía la pantalla entera y no se veía nada. Se
+    // reemplaza por un marcador invisible (de ninguna versión) para que los demás ítems no cambien de posición, y al
+    // guardar vuelve a ser null: no se mueve ni se borra nada de lo guardado.
+    const _HUECO_VID = '__hueco';
+    const _esHueco = (x) => !x || x.type === 'hueco';
+    const _conHuecos = (l) => l.map(x => (x && typeof x === 'object') ? x : { type: 'hueco', version_id: _HUECO_VID });
+    const _sinHuecos = (l) => l.map(x => (_esHueco(x) ? null : x));
     function _aplicarDatos(d) {
-        data = d.items || [];
+        data = _conHuecos(_comoLista(d.items));
         versiones = d.versiones || {};
         if (!vistaVersion) { try { vistaVersion = localStorage.getItem(`rubik_pres_vista_${cid}_${pid}`) || null; } catch (e) {} }
         data.forEach(item => {
@@ -1399,7 +1406,11 @@
     function _comoLista(x) {
         if (!x) return [];
         if (Array.isArray(x)) return JSON.parse(JSON.stringify(x));
-        return Object.keys(x).filter(k => /^\d+$/.test(k)).sort((a, b) => a - b).map(k => JSON.parse(JSON.stringify(x[k])));
+        // objeto {0:…, 5:…} (lista con huecos): cada ítem en SU posición, los huecos en null (nunca se corren)
+        const ks = Object.keys(x).filter(k => /^\d+$/.test(k)).map(Number);
+        const a = new Array(ks.length ? Math.max.apply(null, ks) + 1 : 0).fill(null);
+        ks.forEach(k => { a[k] = JSON.parse(JSON.stringify(x[k])); });
+        return a;
     }
     function _canon(v) {
         if (v === null || v === undefined) return undefined;
@@ -1411,11 +1422,12 @@
         return v;
     }
     const _cs = (v) => JSON.stringify(_canon(v) === undefined ? null : _canon(v));
-    const _mismoItem = (a, b) => !!a && !!b && ((a.id || b.id) ? a.id === b.id : ((a.desc || a.d || '') === (b.desc || b.d || '') && (a.type || '') === (b.type || '')));
+    const _mismoItem = (a, b) => (!a && !b) || !!a && !!b && ((a.id || b.id) ? a.id === b.id : ((a.desc || a.d || '') === (b.desc || b.d || '') && (a.type || '') === (b.type || '')));
     function _fusionar(base, srv, loc) {
         if (srv.length < base.length || loc.length !== base.length) return null;
         for (let i = 0; i < base.length; i++) if (!_mismoItem(base[i], srv[i]) || !_mismoItem(base[i], loc[i])) return null;
         const res = loc.map((l, i) => {
+            if (!l) return null;
             const r = Object.assign({}, l), b = base[i] || {}, sv = srv[i] || {};
             new Set(Object.keys(b).concat(Object.keys(sv))).forEach(k => {
                 if (_cs(l[k]) === _cs(b[k]) && _cs(sv[k]) !== _cs(b[k])) { if (sv[k] === undefined || sv[k] === null) delete r[k]; else r[k] = JSON.parse(JSON.stringify(sv[k])); }
@@ -1432,9 +1444,9 @@
             if (_baseItems !== null) {
                 const srv = _comoLista((await ref.child('items').once('value')).val());
                 if (_cs(srv) !== _cs(_baseItems)) {
-                    const f = _fusionar(_baseItems, srv, data);
+                    const f = _fusionar(_baseItems, srv, _sinHuecos(data));
                     if (f) {
-                        data = f;
+                        data = _conHuecos(f);
                         render();
                         console.info('[presupuesto] se sumaron cambios hechos desde otro lado antes de guardar');
                     } else if (confirm('Mientras editabas, este presupuesto cambió desde otro lado (Claude, Producción u otra pantalla) y los cambios se cruzan con los tuyos.\n\nAceptar: traer lo que está guardado (se pierde tu último cambio).\nCancelar: guardar lo tuyo encima.')) {
@@ -1445,7 +1457,7 @@
                     }
                 }
             }
-            let payload = { items: data, fecha: document.getElementById('h-date').value, impuestos: document.getElementById('sw-imp').checked, descuento: parseFloat(document.getElementById('t-desc-val').value) || 0, descuento_pct: parseFloat(document.getElementById('t-desc-pct').value) || 0, cond: { pago: document.getElementById('c-pago').value, validez: document.getElementById('c-validez').value, entrega: document.getElementById('c-entrega').value.trim().slice(0, 80), montaje: document.getElementById('sw-mont').checked, desmontaje: document.getElementById('sw-desm').checked } };
+            let payload = { items: _sinHuecos(data), fecha: document.getElementById('h-date').value, impuestos: document.getElementById('sw-imp').checked, descuento: parseFloat(document.getElementById('t-desc-val').value) || 0, descuento_pct: parseFloat(document.getElementById('t-desc-pct').value) || 0, cond: { pago: document.getElementById('c-pago').value, validez: document.getElementById('c-validez').value, entrega: document.getElementById('c-entrega').value.trim().slice(0, 80), montaje: document.getElementById('sw-mont').checked, desmontaje: document.getElementById('sw-desm').checked } };
             payload = JSON.parse(JSON.stringify(payload));
             // update: no borra otras claves de presupuesto que escriben otros (respaldos, versiones…)
             await ref.update(payload);
