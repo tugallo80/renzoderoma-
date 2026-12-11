@@ -84,6 +84,8 @@ const captura = async (n) => { await page.waitForTimeout(300); await page.screen
 let n = 0;
 const paso = async (nombre, fn) => { n++; await fn(); console.log('ok  ', nombre); };
 
+// copia guardada en el celular (caso real 11/12: la copia se mostraba antes de tiempo y la pantalla quedaba en blanco)
+await page.addInitScript((d) => localStorage.setItem('rubik_pres_cliP_proyP', JSON.stringify(d)), DATOS.proyectos.cliP.proyP.presupuesto);
 if (process.env.VISTA) await page.addInitScript((v) => localStorage.setItem('rubik_pres_vista_cliP_proyP', v), process.env.VISTA);
 await page.goto(`${BASE}/presupuesto.html?cid=cliP&pid=proyP`);
 try { await page.waitForFunction(() => typeof renderVersionBar === 'function' && document.querySelectorAll('#budget-list [data-id]').length > 0, null, { timeout: 20000 }); }
