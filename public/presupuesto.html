@@ -46,6 +46,31 @@
     <script src="/js/compartidos-3d.js?v=1"></script>
     <script src="/js/apu-utils.js?v=3"></script>
     <script src="/js/versiones.js?v=1"></script>
+    <script>
+    // Errores de la pantalla (11/12): en vez de quedar en blanco, se ven arriba y quedan en el registro del servidor.
+    window._reportarErrorPantalla = function (e, donde) {
+        try {
+            var msg = String((e && (e.message || e.reason && e.reason.message || e.reason)) || e || 'error').slice(0, 300);
+            var pila = String((e && (e.stack || e.reason && e.reason.stack)) || '').slice(0, 1500);
+            var caja = document.getElementById('error-pantalla');
+            if (!caja && document.body) {
+                caja = document.createElement('div'); caja.id = 'error-pantalla';
+                caja.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;z-index:99999;background:#fff0f0;border:2px solid #d70015;color:#d70015;border-radius:10px;padding:10px 12px;font:700 14px system-ui;';
+                caja.onclick = function () { caja.remove(); };
+                document.body.appendChild(caja);
+            }
+            if (caja) caja.textContent = '⚠ Algo falló al mostrar el presupuesto (' + msg + '). Los datos siguen guardados. Ya quedó avisado. (Tocá para cerrar)';
+            var u = firebase.auth().currentUser; if (!u) return;
+            var q = new URLSearchParams(location.search);
+            u.getIdToken().then(function (t) {
+                fetch('/api/proyectos', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + t },
+                    body: JSON.stringify({ accion: 'error_pantalla', pagina: 'presupuesto', donde: donde || '', cid: q.get('cid'), pid: q.get('pid'), mensaje: msg, pila: pila, navegador: navigator.userAgent.slice(0, 200) }) }).catch(function () {});
+            }).catch(function () {});
+        } catch (x) {}
+    };
+    window.addEventListener('error', function (ev) { window._reportarErrorPantalla(ev.error || ev.message, 'global'); });
+    window.addEventListener('unhandledrejection', function (ev) { window._reportarErrorPantalla(ev.reason, 'promesa'); });
+    </script>
     <script src="/js/lector-3d.js?v=2"></script>
     <script src="/js/importar-3d.js?v=3" defer></script>
     <script src="/js/agente-nucleo.js?v=4"></script>
@@ -932,7 +957,12 @@
 
         const hasChapters = data.some((it, k) => it.type === 'chapter' && Versiones.vids(data)[k] === _vista());
         let isCollapsed = false;
-        data.forEach((item, i) => {
+        data.forEach((item, i) => { try { _filaHtml(item, i); } catch (e) {
+            // una fila rara no puede dejar la pantalla en blanco: se muestra el aviso en su lugar y se reporta
+            _reportarErrorPantalla(e, 'fila ' + i);
+            htmlBuffer += `<div class="item" data-id="${i}" style="border:2px solid var(--red);color:var(--red);font-weight:700;padding:10px;">⚠ Esta fila (${i}) no se pudo mostrar: ${_escV(e && e.message)}. Los datos siguen guardados.</div>`;
+        } });
+        function _filaHtml(item, i) {
             // filas de otra versión: quedan en el DOM, ocultas, para que Sortable use los mismos índices que data
             if (_vids[i] !== _vistaR) { htmlBuffer += `<div class="${item.type === 'chapter' ? 'chapter' : 'item'} otra-version" data-id="${i}" style="display:none"></div>`; return; }
             if(item.type === 'chapter') {
@@ -968,11 +998,11 @@
 
                 </div><div class="val-box"><span class="lbl">P.UNIT</span><input id="pu-${i}" class="inp-num" type="number" step="any" value="${visualPu}" oninput="upd(${i}, 'pu', this.value)"><button class="btn-mini btn-orange" onclick="openApu(${i})">APU</button></div><div class="val-box"><span class="lbl">CARACTERÍSTICAS</span><textarea id="feat-${i}" class="feat-area" onchange="upd(${i}, 'feat', this.value)">${item.feat || ''}</textarea></div></div><div class="item-foot"><span class="tag-credito" title="Ítem de crédito / descuento: resta al total">− CRÉDITO</span><div class="total-lbl" id="tot-lbl-${i}" style="${activo ? (sub < 0 ? 'color:var(--green);' : '') : 'text-decoration:line-through; color:var(--gray);'}">${textoTotalItem(sub)}</div>${(item.origen === '3d' || item.origen === 'agente') ? (() => { const ag = item.origen === 'agente'; const n = ((item.apu && item.apu.mat) || []).concat(ag ? ((item.apu && item.apu.mo) || []) : []).filter(r => r && r.revisar).length; if (ag) { return `<span style="display:inline-flex;gap:3px;align-items:center;"><span onclick="abrirAgenteIA(null, {item: '${String(item.id || '').replace(/[^\w-]/g, '')}', desc: data[${i}].desc, conv: '${String((item.agente && item.agente.conv) || 'principal').replace(/[^\w-]/g, '')}'})" title="Abrir el Agente IA con este ítem" style="cursor:pointer;font-size:10px;font-weight:800;border-radius:6px;padding:2px 6px;color:var(--green);border:1px solid var(--green);">🤖 Agente</span>${item.agente && item.agente.condicion ? `<span title="Cotizado aparte: no suma al total (ojo apagado)" style="font-size:10px;font-weight:800;border-radius:6px;padding:2px 6px;color:var(--purple);border:1px solid var(--purple);">${item.agente.condicion === 'alternativa' ? 'ALTERNATIVA' : 'POR CONFIRMAR'}</span>` : ''}${n ? `<span onclick="openApu(${i})" title="${n} filas del APU sin precio o para revisar: ver APU" style="cursor:pointer;font-size:10px;font-weight:800;border-radius:6px;padding:2px 6px;color:var(--red);border:1px solid var(--red);">⚠${n} APU</span>` : ''}</span>`; } return `<span onclick="openApu(${i})" title="${n ? n + ' filas del APU para revisar' : 'Importado de un modelo 3D'}" style="cursor:pointer;font-size:10px;font-weight:800;border-radius:6px;padding:2px 6px;${n ? 'color:var(--red);border:1px solid var(--red);' : 'color:var(--green);border:1px solid var(--green);'}">3D${n ? ' ⚠' + n : ''}</span>`; })() : ''}<i class="ph-bold ${eyeIcon} icon-btn" style="color:${eyeColor}" onclick="toggleActivo(${i})" title="${activo ? 'Desactivar ítem' : 'Activar ítem'}"></i><i class="ph-bold ph-image-square icon-btn" style="color:${iconColor}" onclick="openPhotoOpt(${i})"></i>${item.iaPrompt ? `<i class="ph-bold ph-magic-wand icon-btn" style="color:var(--purple)" onclick="abrirRegenIA(${i})" title="Re-generar con IA"></i>` : ''}<i class="ph-bold ph-brain icon-btn" style="color:${(item.ctx_img||item.ctx_mat||item.ctx_est)?'var(--blue)':'var(--gray)'}" onclick="toggleCtxPanel(${i})" title="Contexto IA"></i><i class="ph-bold ph-copy icon-btn" onclick="dup(${i})"></i>${_copyMode ? `<i id="copy-chk-${i}" class="ph-bold ${_copySelected.has(i)?'ph-check-square':'ph-square'} icon-btn" style="color:${_copySelected.has(i)?'var(--green)':'var(--gray)'};font-size:17px;" onclick="toggleCopySelect(${i})" title="Seleccionar para copiar"></i>` : ''}${hasChapters ? `<button onclick="moveToChap(${i})" style="background:rgba(255,159,10,0.15);color:var(--orange);border:1px solid rgba(255,159,10,0.4);border-radius:7px;padding:3px 8px;font-size:10px;font-weight:800;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:3px;"><i class="ph-bold ph-folder-open"></i> Mover</button>` : ''}<i class="ph-bold ph-trash icon-btn" style="color:var(--red)" onclick="del(${i})"></i></div></div>${_buildCtxPanel(i, item)}</div>`;
             }
-        });
+        }
         
         list.innerHTML = htmlBuffer; 
-        calcGlobal(subtotal);
-        renderVersionBar();
+        try { calcGlobal(subtotal); } catch (e) { _reportarErrorPantalla(e, 'totales'); }
+        try { renderVersionBar(); } catch (e) { _reportarErrorPantalla(e, 'barra de versiones'); }
         if(sortableInstance) sortableInstance.destroy();
         sortableInstance = Sortable.create(list, { handle: '.chap-handle, .item-handle', filter: 'textarea, input, select', preventOnFilter: false, animation: 150, onEnd: evt => {
             const movedItem = data[evt.oldIndex];
