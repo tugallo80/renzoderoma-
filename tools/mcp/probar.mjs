@@ -378,7 +378,7 @@ prueba('versión económica: nueva_version crea la versión en el presupuesto, a
     const { item } = await cotizacionViejaDeLaApp(ent);
     const P = { cid: 'cliDemo', pid: 'proyDemo' };
     const totalAntes = (await ok(ent, 'ver_presupuesto', P)).total;
-    const v = await ok(ent, 'nueva_version', { ...P, conv: 'principal', titulo: 'Versión 2 – económica' });
+    const v = await ok(ent, 'nueva_version', { ...P, conv: 'principal', titulo: 'Versión 2 – económica', items_a_copiar: 'todos' });
     assert.notEqual(v.conv, 'principal');
     const it2 = v.borrador.capitulos[0].items[0];
     assert.notEqual(it2.id, item.id, 'ids nuevos: al aplicar entra aparte');
@@ -513,6 +513,77 @@ prueba('nueva_version copiar_items:false (versión vacía, sin duplicar), versio
     assert.equal(lista[1], null, 'el hueco sigue en su lugar');
     assert.equal(lista[n2].id, it2.id); assert.equal(lista[n2].activo, false);
     assert.notEqual(lista.find((x) => x && x.id === item.id).activo, false, 'la V1 no se tocó');
+});
+
+prueba('caso Michelob: versión nueva SIN copia por defecto o eligiendo ítems, aplicar sin duplicar, version_id, eliminar con propuesta → sí del dueño', async () => {
+    const ent = crearEntorno();
+    const { item } = await cotizacionViejaDeLaApp(ent);
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const pres = () => ent.almacen.datos.proyectos.cliDemo.proyDemo.presupuesto;
+    const lista = () => V0(pres().items);
+    // un ítem más en la V1 (a mano en la app), en su mismo capítulo
+    pres().items.push({ type: 'item', id: 'aMano', desc: 'Panel a mano', cant: 2, und: 'pza', pu: 100 });
+    const totalV1 = (await ok(ent, 'ver_presupuesto', P)).total;
+    // por defecto: versión VACÍA
+    const v = await ok(ent, 'nueva_version', { ...P, conv: 'principal', titulo: 'V2 – vacía' });
+    assert.equal(v.version_presupuesto.vacia, true);
+    assert.equal(lista().filter((x) => x && x.version_id === 'v2').length, 0);
+    const C = { ...P, conv: v.conv };
+    const si = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'aplicalo' });
+    const ap = await ok(ent, 'aplicar_al_presupuesto', { ...C, confirmacion: si.origen });
+    assert.equal(ap.agregados, 1); assert.equal(ap.version.version_id, 'v2');
+    const enV2 = (await ok(ent, 'ver_presupuesto', { ...P, version_id: 'v2' }));
+    assert.equal(enV2.filas.filter((f) => !f.capitulo).length, 1, 'sin duplicados');
+    assert.equal((await ok(ent, 'ver_presupuesto', P)).total, totalV1, 'la V1 no cambió');
+    // otra versión eligiendo 1 de los 2 ítems de la V1 (por id): copia ese y su capítulo
+    const v3 = await ok(ent, 'nueva_version', { ...P, conv: 'principal', titulo: 'V3 – solo panel', items_a_copiar: ['aMano'] });
+    assert.equal(v3.version_presupuesto.filas_copiadas, 2, 'el capítulo y el ítem elegido');
+    const f3 = (await ok(ent, 'ver_presupuesto', { ...P, version_id: v3.version_presupuesto.version_id })).filas;
+    assert.deepEqual(f3.map((f) => f.capitulo || f.desc), ['STAND', 'Panel a mano']);
+    assert.match((await llamar(ent, 'nueva_version', { ...P, conv: 'principal', titulo: 'V4', items_a_copiar: ['noExiste'] })).texto, /No están/);
+    // aplicar con version_id distinta a la de la conversación: no
+    assert.match((await llamar(ent, 'aplicar_al_presupuesto', { ...C, confirmacion: si.origen, version_id: 'v1' })).texto, /es de la versión v2/);
+    // duplicados como en Michelob: aplico dos veces el mismo ítem a mano en la V2
+    const dupe = lista().find((x) => x && x.version_id === 'v2' && x.type !== 'chapter');
+    pres().items.push(Object.assign({}, dupe, { id: 'dupe1' }));
+    const conDup = (await ok(ent, 'ver_presupuesto', { ...P, version_id: 'v2' })).total;
+    const nDup = lista().findIndex((x) => x && x.id === 'dupe1');
+    const antesIds = lista().map((x) => x && x.id);
+    // eliminar: el ítem tiene que ser de esa versión
+    assert.match((await llamar(ent, 'proponer_eliminar_items', { ...P, version_id: 'v2', items: [item.id], motivo: 'x' })).texto, /no hay un ítem .* en la versión v2/);
+    const pr = await ok(ent, 'proponer_eliminar_items', { ...P, version_id: 'v2', items: ['dupe1'], motivo: 'duplicado' });
+    assert.ok(pr.propuesta); assert.match(pr.eliminar[0], new RegExp(`n ${nDup} `));
+    assert.equal(pr.capitulos_vacios, undefined, 'el capítulo todavía tiene otro ítem');
+    assert.ok(lista()[nDup], 'proponer no cambia nada');
+    // confirmar_propuesta no confirma una eliminación (y al revés)
+    const s1 = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'sí, borralo' });
+    assert.match((await llamar(ent, 'confirmar_propuesta', { ...C, propuesta: pr.propuesta, confirmacion: s1.origen })).texto, /confirmar_eliminacion/);
+    assert.match((await llamar(ent, 'confirmar_eliminacion', { ...C, propuesta: pr.propuesta, confirmacion: si.origen })).texto, /posterior a la propuesta/);
+    const s2 = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'sí, borrá el duplicado' });
+    const ce = await ok(ent, 'confirmar_eliminacion', { ...C, propuesta: pr.propuesta, confirmacion: s2.origen });
+    assert.equal(ce.eliminados, 1); assert.ok(ce.respaldo);
+    assert.ok(lista()[nDup] == null, 'borrado'); assert.deepEqual(lista().slice(0, nDup).map((x) => x && x.id), antesIds.slice(0, nDup), 'nada se corre de lugar');
+    assert.equal(ce.version.total, r2(conDup - dupe.pu * dupe.cant));
+    assert.ok(JSON.parse(Object.values(Object.values(ent.almacen.datos.respaldos_agente).pop()).find((x) => /confirmar_eliminacion/.test(x.motivo)).antes).some((x) => x && x.id === 'dupe1'), 'respaldo previo');
+    assert.match((await llamar(ent, 'confirmar_eliminacion', { ...C, propuesta: pr.propuesta, confirmacion: s2.origen })).texto, /ya está aplicada/);
+    // borrar el último ítem de un capítulo borra también el capítulo; los de la V1 quedan en su lugar
+    const enV2b = (await ok(ent, 'ver_presupuesto', { ...P, version_id: 'v2' })).filas;
+    const ultimo = enV2b.find((f) => !f.capitulo), cap = enV2b.find((f) => f.capitulo);
+    const posV1 = lista().findIndex((x) => x && x.id === item.id);
+    const pr2 = await ok(ent, 'proponer_eliminar_items', { ...P, version_id: 'v2', items: [String(ultimo.n)], motivo: 'empezar de nuevo' });
+    assert.deepEqual(pr2.capitulos_vacios, [`n ${cap.n} «${cap.capitulo}»`]);
+    const s3 = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'dale' });
+    const ce2 = await ok(ent, 'confirmar_eliminacion', { ...C, propuesta: pr2.propuesta, confirmacion: s3.origen });
+    assert.equal(ce2.capitulos_eliminados, 1);
+    assert.ok(lista()[cap.n] == null); assert.ok(lista()[ultimo.n] == null);
+    assert.equal(lista().findIndex((x) => x && x.id === item.id), posV1, 'la V1 no se movió');
+    assert.equal((await ok(ent, 'ver_presupuesto', P)).total, totalV1);
+    // con licitación sobre el ítem: no propone sin confirmado_ataduras
+    ent.almacen.datos.proyectos.cliDemo.proyDemo.licitaciones = { L1: { estado: 'aprobado', worker_name: 'Juan', tareas: { t1: { originIdx: posV1, desc: 'Mostrador' } } } };
+    const pr3 = await ok(ent, 'proponer_eliminar_items', { ...P, version_id: 'v1', items: [item.id], motivo: 'x' });
+    assert.equal(pr3.propuesta, null); assert.equal(pr3.requiere_confirmacion, true); assert.match(pr3.ataduras[0], /licitación «Juan»/);
+    const pr4 = await ok(ent, 'proponer_eliminar_items', { ...P, version_id: 'v1', items: [item.id], motivo: 'x', confirmado_ataduras: true });
+    assert.ok(pr4.propuesta); assert.ok(pr4.ataduras.length);
 });
 
 prueba('propuesta: si el presupuesto cambió desde la propuesta, no se aplica', async () => {
@@ -1334,7 +1405,7 @@ prueba('generar_pdf_presupuesto con version: la V2 no activa, sin activarla ni t
 
 // ------------------------------------------------------------------ correr
 let bien = 0;
-prueba('token de servicio (oficina): formato, secreto, 28 herramientas (sin asignar ni borrar de la base); todos los clientes o una lista', async () => {
+prueba('token de servicio (oficina): formato, secreto, 32 herramientas (sin asignar ni borrar de la base); todos los clientes o una lista', async () => {
     const SV = require('../../functions/mcp/servicio.js');
     const ent = crearEntorno();
     const STR = '-OwsVUU9wnT_iVM5jQ9S';
@@ -1359,7 +1430,7 @@ prueba('token de servicio (oficina): formato, secreto, 28 herramientas (sin asig
     const T = SV.acotarHerramientas(H, svc);
     const nombres = T.definiciones().map((d) => d.name).sort();
     assert.deepEqual(nombres, [...SV.SERVICIOS.oficina.herramientas].sort());
-    assert.equal(nombres.length, 28, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base + 2 de imágenes propias + 3 de condiciones/PDF + 8 del 10/12');
+    assert.equal(nombres.length, 32, '12 de cotización y requerimientos + 2 envíos de Kay + guardar_en_base + 2 de imágenes propias + 3 de condiciones/PDF + 8 del 10/12 + 4 de apagar/eliminar con propuesta');
     ['paquete_contador', 'activar_version', 'aprobar_version', 'aplicar_al_presupuesto', 'nueva_version', 'crear_cliente', 'ver_presupuesto', 'listar_cotizaciones'].forEach((n) => assert.ok(nombres.includes(n), n));
     for (const n of ['asignar_requerimiento', 'cambiar_estado_proyecto', 'borrar_de_base']) {
         assert.ok(!nombres.includes(n), n); assert.ok((await ll(T, n, { cid: STR, pid: 'pS' })).error, n);

@@ -96,8 +96,14 @@ await paso('migración: el presupuesto viejo pasa a V1 sin cambiar el total', as
 function existsResp(r) { return r && Object.values(r).some((d) => Object.values(d).some((x) => /migraci/.test(x.motivo))); }
 
 await paso('duplicar versión: copia al final, la V1 sigue igual', async () => {
-    respuestasPrompt.push('V2 – Ajuste cliente');
-    await page.evaluate(() => duplicarVersion());
+    // el diálogo nuevo (11/12): todo desmarcado por defecto; "Marcar todo" copia toda la versión
+    await page.evaluate(() => { duplicarVersion(); });
+    await page.waitForSelector('#dv-modal');
+    assert.equal(await page.evaluate(() => document.querySelectorAll('#dv-modal .dv-chk:checked').length), 0, 'todos desmarcados por defecto');
+    await page.fill('#dv-nombre', 'V2 – Ajuste cliente');
+    await page.click('#dv-todo');
+    await captura('2a-elegir-items');
+    await page.click('#dv-si');
     await page.waitForFunction(() => Object.keys(window._fbFalso.datos.proyectos.cliP.proyP.presupuesto.versiones || {}).length === 2, null, { timeout: 10000 });
     await page.waitForTimeout(800);
     const p = await fb();
@@ -165,6 +171,39 @@ await paso('comparar versiones: totales por capítulo', async () => {
 await page.setViewportSize({ width: 412, height: 860 });
 await page.evaluate(() => { const m = document.getElementById('mod-ver-comp'); if (m) m.style.display = 'none'; });
 await captura('7-celular');
+
+await paso('versión nueva eligiendo 2 ítems (celular): copia solo esos y sus capítulos; sin marcar nada nace vacía', async () => {
+    const antes = Object.keys((await fb()).presupuesto.items).length;
+    await page.evaluate(() => { duplicarVersion('v2'); });
+    await page.waitForSelector('#dv-modal');
+    await page.fill('#dv-nombre', 'V3 – Solo dos');
+    const ns = await page.evaluate(() => [...document.querySelectorAll('#dv-modal .dv-it')].filter((l) => /Mostrador|Letrero/.test(l.textContent)).map((l) => l.querySelector('input').dataset.n));
+    assert.equal(ns.length, 2);
+    for (const n of ns) await page.click(`#dv-modal .dv-chk[data-n="${n}"]`);
+    assert.match(await page.evaluate(() => document.getElementById('dv-cuenta').textContent), /^2 de /);
+    await captura('8-elegir-2-celular');
+    await page.click('#dv-si');
+    await page.waitForFunction(() => Object.keys(window._fbFalso.datos.proyectos.cliP.proyP.presupuesto.versiones || {}).length === 3, null, { timeout: 10000 });
+    await page.waitForTimeout(600);
+    const p = await fb();
+    const nuevas = Object.values(p.presupuesto.items).filter((x) => x && x.version_id === 'v3');
+    assert.deepEqual(nuevas.map((x) => x.type === 'chapter' ? 'cap:' + x.name : x.desc), ['cap:STAND', 'Mostrador', 'cap:LETREROS', 'Letrero']);
+    assert.equal(Object.keys(p.presupuesto.items).length, antes + 4, 'se agrega al final, nada se mueve');
+    assert.match(await page.evaluate(() => document.getElementById('ver-bar').innerText), /2 ítems/);
+    // nombres repetidos en una misma versión: aviso en la barra
+    await page.evaluate(() => { const i = data.findIndex((x) => x && x.version_id === 'v3' && x.desc === 'Mostrador'); data.splice(i + 1, 0, Object.assign({}, data[i], { id: 'dupeX' })); render(); });
+    assert.match(await page.evaluate(() => document.getElementById('ver-bar').innerText), /repetidos: «Mostrador» \(2 veces\)/);
+    await captura('9-aviso-repetidos');
+    await page.evaluate(() => { data = data.filter((x) => !(x && x.id === 'dupeX')); render(); });
+    // sin marcar nada: versión vacía
+    await page.evaluate(() => { duplicarVersion('v3'); });
+    await page.waitForSelector('#dv-modal');
+    await page.fill('#dv-nombre', 'V4 – Vacía');
+    await page.click('#dv-si');
+    await page.waitForFunction(() => Object.keys(window._fbFalso.datos.proyectos.cliP.proyP.presupuesto.versiones || {}).length === 4, null, { timeout: 10000 });
+    await page.waitForTimeout(400);
+    assert.equal(Object.values((await fb()).presupuesto.items).filter((x) => x && x.version_id === 'v4').length, 0);
+});
 
 const graves = errores.filter((e) => !/Failed to fetch|NetworkError|logo|favicon|404|ERR_/.test(e));
 assert.deepEqual(graves, [], 'errores de la página: ' + graves.join(' | '));

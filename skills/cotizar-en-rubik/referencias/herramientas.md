@@ -78,15 +78,16 @@ corregí y reintentá; si falta un dato, preguntalo.
   - `recargos {cs, ind, util, origen, item?}` — **solo si el dueño da los porcentajes**. Con `item`, son los de ese ítem
     solo (respetá los ítems que el dueño dejó con recargos distintos: ver `ver_presupuesto {item}` → `recargos`).
 - **`ver_borrador`** `{cid, pid, conv, items?}` → totales, avisos; con `items` (ids), sus filas y características.
-- **`nueva_version`** `{cid, pid, conv, titulo, nota?, copiar_items?}` → crea una **versión** nueva del presupuesto (ej. "V2 – económica"):
-  copia la versión de trabajo entera como **borrador** (no suma ni sale en el PDF) y abre una conversación nueva con el
-  borrador copiado (mismos ids que las filas copiadas). Devuelve la `conv` nueva: usala en el resto del chat. Los capítulos
-  no se renombran. Con `copiar_items: false` la versión nace **vacía** y sus ítems son los que apliques desde el borrador:
-  usalo cuando la conversación ya trae su propio borrador para esa versión (si no, la copia + el borrador duplican ítems).
+- **`nueva_version`** `{cid, pid, conv, titulo, nota?, items_a_copiar?}` → crea una **versión** nueva del presupuesto (ej.
+  "V2 – económica") como **borrador** (no suma ni sale en el PDF) y abre una conversación nueva con el borrador copiado.
+  Devuelve la `conv` nueva: usala en el resto del chat. **No copia ítems por defecto** (`items_a_copiar: "ninguno"`): la
+  versión se llena al aplicar el borrador, así no se duplican. `"todos"` copia la versión de trabajo; una lista de ítems
+  (n o id) copia esos con sus capítulos. Si no está claro, preguntale al dueño qué ítems pasan.
 - **`aplicar_al_presupuesto`** `{cid, pid, conv, confirmacion: "dueño:<id>", con_capitulos?}` → misma lógica del botón de la
   app: lo nuevo al final, lo ya aplicado se actualiza en su lugar sin reordenar (las licitaciones apuntan por posición),
   alternativas y "por confirmar" apagadas, supuestos sin confirmar no pasan. Deja una copia en `/respaldos_agente`.
-  Con versiones, entra en la versión de esa conversación (la de `nueva_version`) o, si no tiene, en la de trabajo.
+  Con versiones, entra en la versión de esa conversación (la de `nueva_version`) o, si no tiene, en `version_id` o en la
+  de trabajo. Nunca mueve un ítem de otra versión (si el borrador ya está aplicado en otra, avisa: usá `nueva_version`).
 - **Versiones del presupuesto**: `ver_presupuesto` y `listar_proyectos` muestran cada versión (borrador, activa, aprobada,
   archivada) con su total. Suma, PDF, cliente, licitaciones, producción, compras y cronograma usan la **de trabajo**: la
   aprobada o, si no hay, la activa. `ver_presupuesto {version: <id>|"todas"}` (o `version_id`) muestra otra.
@@ -99,7 +100,13 @@ corregí y reintentá; si falta un dato, preguntalo.
 - **`proponer_apagar_items`** `{cid, pid, items[], accion?: apagar|prender, motivo, version_id?}` → paso 1: no cambia nada, guarda una
   **propuesta** con la lista exacta y devuelve su id. Apagar = el ojo del presupuesto: no suma ni sale en el PDF, **no se borra**.
   Con `version_id` busca los ítems en esa versión aunque no sea la activa; `items: ["todos"]` = todos los de esa versión.
-- **`confirmar_propuesta`** `{cid, pid, conv, propuesta, confirmacion: "dueño:<id>"}` → paso 2: solo con la respuesta del dueño
+- **`proponer_eliminar_items`** `{cid, pid, version_id, items[], motivo, confirmado_ataduras?}` → paso 1 para **borrar**
+  (ej. duplicados): no cambia nada, devuelve la lista exacta (n, nombre, total), los capítulos que quedan vacíos (también se
+  borran) y la propuesta. Si un ítem tiene licitaciones, cronograma, producción o compras, no propone: devuelve esas
+  ataduras; recomendá apagar y solo si el dueño insiste, repetí con `confirmado_ataduras: true`.
+- **`confirmar_eliminacion`** `{cid, pid, conv, propuesta, confirmacion: "dueño:<id>"}` → paso 2: solo con el sí del dueño
+  registrado **después**. Respaldo en `/respaldos_agente`; borra dejando el lugar vacío (nada se corre de posición).
+- **`confirmar_propuesta`** `{cid, pid, conv, propuesta, confirmacion: "dueño:<id>", version_id?}` → paso 2: solo con la respuesta del dueño
   registrada **después** de la propuesta. Verifica que el presupuesto no haya cambiado, guarda respaldo y avisa en la app.
 - **`guardar_en_base`** `{cid, pid, conv, nodo, clave, datos, confirmacion, reemplaza?}` → material, mano de obra, oficio,
   rendimiento o receta nuevos o corregidos, con historial. Solo con la confirmación del dueño.

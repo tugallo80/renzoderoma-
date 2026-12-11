@@ -127,6 +127,24 @@
         .ver-acc { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
         .ver-btn { background: var(--card); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 6px 10px; font-size: 11px; font-weight: 800; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
         .ver-aviso { margin-top: 6px; font-size: 11px; color: var(--orange); font-weight: 700; }
+        .ver-aviso.rojo { color: var(--red); }
+        #dv-modal { position: fixed; inset: 0; z-index: 9000; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; padding: 12px; }
+        .dv-card { background: var(--card); color: var(--text); border-radius: 14px; width: 100%; max-width: 560px; max-height: 92vh; display: flex; flex-direction: column; padding: 16px; gap: 10px; box-shadow: 0 10px 40px rgba(0,0,0,0.3); }
+        .dv-tit { font-size: 17px; font-weight: 800; }
+        .dv-lbl { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 700; color: var(--gray); }
+        .dv-inp { font-size: 16px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
+        .dv-ayuda { font-size: 13px; color: var(--gray); }
+        .dv-todo, .dv-cap { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 800; padding: 6px 0; }
+        .dv-cap { margin-top: 6px; border-top: 1px solid var(--border); padding-top: 10px; text-transform: uppercase; }
+        .dv-lista { overflow-y: auto; flex: 1; min-height: 0; padding-right: 4px; }
+        .dv-it { display: flex; align-items: center; gap: 10px; font-size: 15px; padding: 8px 0 8px 18px; }
+        .dv-it .dv-desc { flex: 1; }
+        .dv-it .dv-tot { font-size: 13px; color: var(--gray); white-space: nowrap; }
+        #dv-modal input[type=checkbox] { width: 22px; height: 22px; flex: none; }
+        .dv-cuenta { font-size: 13px; font-weight: 700; color: var(--blue); }
+        .dv-bot { display: flex; gap: 10px; justify-content: flex-end; }
+        .dv-b { font-size: 15px; font-weight: 800; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; }
+        .dv-si { background: var(--blue); color: #fff; border-color: var(--blue); }
         .ver-tab { border-collapse: collapse; width: 100%; font-size: 12px; }
         .ver-tab th, .ver-tab td { border-bottom: 1px solid var(--border); padding: 6px 8px; text-align: right; white-space: nowrap; }
         .ver-tab th:first-child, .ver-tab td:first-child { text-align: left; white-space: normal; }
@@ -1165,13 +1183,20 @@
         const vs = _listaVersiones(), vista = _vista(), trabajo = _vidTrabajo();
         const archivadas = vs.filter(v => v.estado === 'archivada');
         const visibles = vs.filter(v => v.estado !== 'archivada' || _verArchivadas || v.id === vista);
+        // ítems por versión y nombres repetidos dentro de una misma versión (avisos, 11/12)
+        const infoVer = (vid) => {
+            const its = Versiones.filas(data, vid).map(f => f.item).filter(x => x && x.type !== 'chapter' && x.type !== 'hueco');
+            const cuenta = {};
+            its.forEach(x => { const k = String(x.desc || '').trim().toLowerCase().replace(/\s+/g, ' '); if (k) cuenta[k] = (cuenta[k] || []).concat(x.desc.trim()); });
+            return { n: its.length, repetidos: Object.values(cuenta).filter(l => l.length > 1).map(l => ({ desc: l[0], veces: l.length })) };
+        };
         const chip = (v) => {
-            const tot = Versiones.total(data, v.id), sel = v.id === vista;
+            const tot = Versiones.total(data, v.id), sel = v.id === vista, inf = infoVer(v.id);
             const suma = v.estado === 'activa' || v.estado === 'aprobada';
             const color = v.estado === 'aprobada' ? 'var(--green)' : v.estado === 'activa' ? 'var(--blue)' : v.estado === 'archivada' ? 'var(--gray)' : 'var(--orange)';
             return `<div class="ver-chip${sel ? ' sel' : ''}" style="--vc:${color}" onclick="verVersion('${v.id}')" title="Ver ${_escV(v.nombre)}">
                 <i class="ph-bold ${suma ? 'ph-radio-button' : 'ph-circle'} ver-radio" onclick="event.stopPropagation(); activarVersion('${v.id}')" title="${suma ? 'Es la versión que suma al total' : 'Activar: que esta sume al total'}"></i>
-                <div><div class="ver-nom">${_escV(v.nombre)}</div><div class="ver-sub">${Versiones.NOMBRE_ESTADO[v.estado]}${v.estado === 'aprobada' ? ' ✔' : ''} · ${fMoneyS(tot)} Bs</div></div></div>`;
+                <div><div class="ver-nom">${_escV(v.nombre)}</div><div class="ver-sub">${Versiones.NOMBRE_ESTADO[v.estado]}${v.estado === 'aprobada' ? ' ✔' : ''} · ${fMoneyS(tot)} Bs · ${inf.n} ítem${inf.n === 1 ? '' : 's'}${inf.repetidos.length ? ' · <span style="color:var(--red)" title="Hay ítems con el mismo nombre repetidos">⚠ repetidos</span>' : ''}</div></div></div>`;
         };
         const v = Versiones.buscar(versiones, vista, data) || {};
         const esTrabajo = vista === trabajo;
@@ -1186,6 +1211,7 @@
                 <button class="ver-btn" onclick="compararVersiones()"><i class="ph-bold ph-columns"></i> Ver todas</button>
                 ${archivadas.length ? `<button class="ver-btn" onclick="_verArchivadas=!_verArchivadas; renderVersionBar()">${_verArchivadas ? 'Ocultar' : 'Ver'} archivadas (${archivadas.length})</button>` : ''}
             </div>
+            ${(() => { const r = infoVer(vista).repetidos; return r.length ? `<div class="ver-aviso rojo">⚠ En <b>${_escV(v.nombre)}</b> hay ítems con el mismo nombre repetidos: ${r.slice(0, 6).map(x => `«${_escV(x.desc)}» (${x.veces} veces)`).join(', ')}${r.length > 6 ? '…' : ''}. Revisá si están duplicados: apagalos con el ojo o borralos.</div>` : ''; })()}
             ${!esTrabajo ? `<div class="ver-aviso">Estás viendo <b>${_escV(v.nombre)}</b> (${(Versiones.NOMBRE_ESTADO[v.estado] || '').toLowerCase()}): no suma al total del proyecto. La versión de trabajo es <b>${_escV(vT ? Versiones.etiqueta(vT) : trabajo)}</b>.</div>` : ''}`;
     }
 
@@ -1225,14 +1251,62 @@
     }
 
     async function duplicarVersion(desde) {
-        const vO = Versiones.buscar(versiones, desde, data) || { nombre: desde };
-        const n = Versiones.nuevoId(versiones).toUpperCase();
-        const nombre = prompt(`Duplicar "${vO.nombre}": copia capítulos, ítems, APU, características e imágenes en una versión nueva (borrador, no suma hasta activarla).\n\nNombre de la versión nueva:`, `${n} – `);
-        if (!nombre || !nombre.trim()) return;
+        desde = desde || _vista();
+        const el = await _elegirItemsVersion(desde);
+        if (!el) return;
         try {
-            const r = await _operarVersion('duplicar', { desde, nombre: nombre.trim() }, 'Duplicando versión...');
+            const r = await _operarVersion('duplicar', { desde, nombre: el.nombre, seleccion: el.seleccion }, 'Creando versión...');
             vistaVersion = r.version_id; _guardarVista(); render();
-        } catch (e) { alert('No se pudo duplicar: ' + e.message); }
+        } catch (e) { alert('No se pudo crear la versión: ' + e.message); }
+    }
+    /**
+     * Versión nueva (11/12): el dueño ELIGE qué ítems pasan (todos desmarcados; "Marcar todo" y "marcar capítulo").
+     * Devuelve { nombre, seleccion: [n] } o null si cancela. Sin ítems marcados, la versión nace vacía.
+     */
+    function _elegirItemsVersion(desde) {
+        return new Promise((listo) => {
+            const vO = Versiones.buscar(versiones, desde, data) || { nombre: desde };
+            const filas = Versiones.filas(data, desde).filter(f => f.item && f.item.type !== 'hueco');
+            const grupos = []; let g = null;
+            filas.forEach(f => {
+                if (f.item.type === 'chapter') { g = { cap: f, items: [] }; grupos.push(g); return; }
+                if (!g) { g = { cap: null, items: [] }; grupos.push(g); }
+                g.items.push(f);
+            });
+            const fila = (f) => { const it = f.item, tot = stripZeros(it.cant) * stripZeros(it.pu);
+                return `<label class="dv-it"><input type="checkbox" class="dv-chk" data-n="${f.n}"><span class="dv-desc" style="${it.activo === false ? 'text-decoration:line-through;color:var(--gray);' : ''}">${_escV(it.desc || 'Sin nombre')}</span><span class="dv-tot">${fMoneyS(tot)}</span></label>`; };
+            const caja = document.createElement('div');
+            caja.id = 'dv-modal';
+            caja.innerHTML = `<div class="dv-card" role="dialog" aria-label="Versión nueva">
+                <div class="dv-tit">Versión nueva desde «${_escV(vO.nombre)}»</div>
+                <label class="dv-lbl">Nombre<input id="dv-nombre" class="dv-inp" value="${Versiones.nuevoId(versiones).toUpperCase()} – "></label>
+                <div class="dv-ayuda">Marcá los ítems que pasan a la versión nueva. Sin marcar ninguno, nace vacía (para llenarla con el Agente IA o a mano).</div>
+                <label class="dv-todo"><input type="checkbox" id="dv-todo"> Marcar todo</label>
+                <div class="dv-lista">${grupos.map((gr, k) => `<div class="dv-grupo">${gr.cap ? `<label class="dv-cap"><input type="checkbox" class="dv-capchk" data-g="${k}"> ${_escV(gr.cap.item.name || 'Capítulo')}</label>` : ''}<div data-g="${k}">${gr.items.map(fila).join('')}</div></div>`).join('') || '<div class="dv-ayuda">Esta versión no tiene ítems.</div>'}</div>
+                <div class="dv-cuenta" id="dv-cuenta"></div>
+                <div class="dv-bot"><button class="dv-b" id="dv-no">Cancelar</button><button class="dv-b dv-si" id="dv-si">Crear versión</button></div>
+            </div>`;
+            document.body.appendChild(caja);
+            const chks = () => [...caja.querySelectorAll('.dv-chk')];
+            const contar = () => {
+                const m = chks().filter(c => c.checked).length;
+                caja.querySelector('#dv-cuenta').textContent = m ? `${m} de ${chks().length} ítems pasan a la versión nueva` : 'Ningún ítem marcado: la versión nace vacía';
+                caja.querySelector('#dv-todo').checked = m > 0 && m === chks().length;
+                caja.querySelectorAll('.dv-capchk').forEach(c => { const de = [...caja.querySelectorAll(`div[data-g="${c.dataset.g}"] .dv-chk`)]; c.checked = de.length > 0 && de.every(x => x.checked); });
+            };
+            caja.querySelector('#dv-todo').onchange = (ev) => { chks().forEach(c => { c.checked = ev.target.checked; }); contar(); };
+            caja.querySelectorAll('.dv-capchk').forEach(c => { c.onchange = () => { caja.querySelectorAll(`div[data-g="${c.dataset.g}"] .dv-chk`).forEach(x => { x.checked = c.checked; }); contar(); }; });
+            chks().forEach(c => { c.onchange = contar; });
+            const cerrar = (v) => { caja.remove(); listo(v); };
+            caja.querySelector('#dv-no').onclick = () => cerrar(null);
+            caja.querySelector('#dv-si').onclick = () => {
+                const nombre = caja.querySelector('#dv-nombre').value.trim();
+                if (!nombre || /^V\d+\s*[–-]?$/.test(nombre)) { alert('Poné un nombre a la versión (ej. "V2 – Ajuste cliente").'); caja.querySelector('#dv-nombre').focus(); return; }
+                cerrar({ nombre, seleccion: chks().filter(c => c.checked).map(c => Number(c.dataset.n)) });
+            };
+            contar();
+            setTimeout(() => { const i = caja.querySelector('#dv-nombre'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 30);
+        });
     }
     async function renombrarVersion(vid) {
         const v = Versiones.buscar(versiones, vid, data); if (!v) return;
