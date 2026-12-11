@@ -31,6 +31,13 @@ async function atender(almacen, b, quien) {
             const r = await VER.operar(almacen, b, C.limpiarQuien(quien, "app"));
             return { status: r && r.requiere_confirmacion ? 409 : 200, cuerpo: r };
         }
+        if (accion === "error_pantalla") {
+            // solo deja constancia en el registro (no toca la base): para ver por qué una pantalla no se muestra
+            const t = (v, n) => String(v == null ? "" : v).slice(0, n);
+            console.error(JSON.stringify({ error_pantalla: t(b.pagina, 40), donde: t(b.donde, 60), cid: t(b.cid, 40), pid: t(b.pid, 40),
+                mensaje: t(b.mensaje, 300), pila: t(b.pila, 1500), navegador: t(b.navegador, 200), uid: quien && quien.uid }));
+            return { status: 200, cuerpo: { ok: true } };
+        }
         if (accion === "cambiar_monto_cierre") return { status: 200, cuerpo: await E.cambiarMontoCierre(almacen, b, C.limpiarQuien(quien, "app")) };
         return { status: 400, cuerpo: { error: "Acción desconocida." } };
     } catch (e) {
