@@ -467,6 +467,18 @@
                 if (v.origen.tipo === 'pieza3d') throw new Error('recargos: pieza3d no vale');
                 var rc = v.origen.texto === 'base:presupuesto/recargos' && ctx.recargosPresupuesto ? clon(ctx.recargosPresupuesto) : {};
                 ['cs', 'ind', 'util'].forEach(function (k) { if (op[k] != null) { var x = num(op[k]); if (!(x >= 0 && x < 500)) throw new Error('recargo ' + k + ' inválido'); rc[k] = x; } });
+                if (op.item) {
+                    // recargos de UN ítem (el dueño lo dejó distinto): los que no se dan salen de los generales del borrador
+                    var hi = buscarItem(b, op.item);
+                    if (!hi) throw new Error('recargos: no existe el ítem ' + op.item);
+                    if (op.cs == null && op.ind == null && op.util == null && v.origen.texto !== 'base:presupuesto/recargos') { delete hi.item.recargos; r.ok = true; r.item = hi.item.id; r.recargos_item = 'quitados (usa los generales)'; return; }
+                    var gen = b.recargos || ctx.recargosPresupuesto || {};
+                    ['cs', 'ind', 'util'].forEach(function (k) { if (rc[k] == null && gen[k] != null) rc[k] = num(gen[k]); });
+                    if (rc.cs == null || rc.ind == null || rc.util == null) throw new Error('recargos: faltan cs, ind o util');
+                    rc.origen = v.origen.texto;
+                    hi.item.recargos = rc;
+                    r.ok = true; r.item = hi.item.id; return;
+                }
                 if (rc.cs == null || rc.ind == null || rc.util == null) throw new Error('recargos: faltan cs, ind o util');
                 rc.origen = v.origen.texto;
                 b.recargos = rc;
@@ -524,7 +536,8 @@
         b.capitulos.forEach(function (c) {
             var tc = 0;
             c.items.forEach(function (it) {
-                var apu = { mat: it.apu.mat, mo: it.apu.mo, eq: it.apu.eq, sub: it.apu.sub, cs: rc.cs, ind: rc.ind, util: rc.util, signo: it.signo === 'negativo' ? -1 : 1 };
+                var ri = it.recargos || rc;   // recargos propios del ítem, si el dueño lo dejó distinto
+                var apu = { mat: it.apu.mat, mo: it.apu.mo, eq: it.apu.eq, sub: it.apu.sub, cs: ri.cs, ind: ri.ind, util: ri.util, signo: it.signo === 'negativo' ? -1 : 1 };
                 it.pu = L.calcPu(apu);
                 it.total = r2(it.pu * (num(it.cant) || 0));
                 it.marcadas = TIPOS_FILA.reduce(function (s, t) { return s + it.apu[t].filter(function (f) { return f.revisar; }).length; }, 0);
@@ -560,6 +573,7 @@
                 return { id: c.id, nombre: c.nombre, total: c.total, items: c.items.map(function (it) {
                     var o = { id: it.id, desc: it.desc, cant: it.cant + ' ' + it.und, pu: it.pu, total: it.total };
                     if (it.signo === 'negativo') o.signo = 'negativo (crédito: resta al total)';
+                    if (it.recargos) o.recargos = [it.recargos.cs, it.recargos.ind, it.recargos.util].join('/') + ' % (propios del ítem)';
                     if (it.supuestos_pendientes) o.supuestos_sin_confirmar = it.supuestos_pendientes;
                     if (it.aviso) o.aviso = it.aviso;
                     if (it.condicion) o.condicion = NOMBRE_CONDICION[it.condicion] + ' (no suma al total)' + (it.grupo ? ' · ' + it.grupo : '');
@@ -604,7 +618,7 @@
                 };
                 var item = {
                     type: 'item', id: it.id, origen: 'agente', desc: it.desc, und: it.und || 'glb', cant: it.cant, feat: textoCaracteristicas(it),
-                    apu: { mat: it.apu.mat.map(limpia), mo: it.apu.mo.map(limpia), eq: it.apu.eq.map(limpia), sub: it.apu.sub.map(limpia), cs: rc.cs, ind: rc.ind, util: rc.util },
+                    apu: { mat: it.apu.mat.map(limpia), mo: it.apu.mo.map(limpia), eq: it.apu.eq.map(limpia), sub: it.apu.sub.map(limpia), cs: (it.recargos || rc).cs, ind: (it.recargos || rc).ind, util: (it.recargos || rc).util },
                     agente: { conv: opciones.conv || 'principal', condicion: it.condicion || null, grupo: it.grupo || null, version: b.version, cant_origen: it.cant_origen || null, desde3d: it.desde3d || null, filas_a_revisar: it.marcadas || 0, aplicado: opciones.fecha || null }
                 };
                 if (vid) item.version_id = vid;

@@ -75,27 +75,30 @@ corregí y reintentá; si falta un dato, preguntalo.
     crédito), con los recargos de su tipo. Si las filas que restan dan vuelta el signo del ítem, queda con aviso SIGNO y no se aplica.
   - `confirmar_supuestos {item?, confirmacion: "dueño:<id>"}`
   - `quitar {item} | {item, tipo, fila} | {capitulo}`
-  - `recargos {cs, ind, util, origen}` — **solo si el dueño da los porcentajes**.
+  - `recargos {cs, ind, util, origen, item?}` — **solo si el dueño da los porcentajes**. Con `item`, son los de ese ítem
+    solo (respetá los ítems que el dueño dejó con recargos distintos: ver `ver_presupuesto {item}` → `recargos`).
 - **`ver_borrador`** `{cid, pid, conv, items?}` → totales, avisos; con `items` (ids), sus filas y características.
-- **`nueva_version`** `{cid, pid, conv, titulo, nota?}` → crea una **versión** nueva del presupuesto (ej. "V2 – económica"):
+- **`nueva_version`** `{cid, pid, conv, titulo, nota?, copiar_items?}` → crea una **versión** nueva del presupuesto (ej. "V2 – económica"):
   copia la versión de trabajo entera como **borrador** (no suma ni sale en el PDF) y abre una conversación nueva con el
   borrador copiado (mismos ids que las filas copiadas). Devuelve la `conv` nueva: usala en el resto del chat. Los capítulos
-  no se renombran.
+  no se renombran. Con `copiar_items: false` la versión nace **vacía** y sus ítems son los que apliques desde el borrador:
+  usalo cuando la conversación ya trae su propio borrador para esa versión (si no, la copia + el borrador duplican ítems).
 - **`aplicar_al_presupuesto`** `{cid, pid, conv, confirmacion: "dueño:<id>", con_capitulos?}` → misma lógica del botón de la
   app: lo nuevo al final, lo ya aplicado se actualiza en su lugar sin reordenar (las licitaciones apuntan por posición),
   alternativas y "por confirmar" apagadas, supuestos sin confirmar no pasan. Deja una copia en `/respaldos_agente`.
   Con versiones, entra en la versión de esa conversación (la de `nueva_version`) o, si no tiene, en la de trabajo.
 - **Versiones del presupuesto**: `ver_presupuesto` y `listar_proyectos` muestran cada versión (borrador, activa, aprobada,
   archivada) con su total. Suma, PDF, cliente, licitaciones, producción, compras y cronograma usan la **de trabajo**: la
-  aprobada o, si no hay, la activa. `ver_presupuesto {version: <id>|"todas"}` muestra otra.
+  aprobada o, si no hay, la activa. `ver_presupuesto {version: <id>|"todas"}` (o `version_id`) muestra otra.
 - **`activar_version`** `{cid, pid, conv, version_id, confirmacion: "dueño:<id>"}` → esa versión pasa a sumar (las otras quedan
   guardadas y apagadas). No se puede si ya hay una aprobada. Con respaldo previo.
 - **`aprobar_version`** `{cid, pid, conv, version_id, confirmacion: "dueño:<id>", confirmado?}` → la aprueba y archiva las
   demás (no se borran). Si hay licitaciones, compras, cronograma o producción sobre la versión anterior, devuelve
   `requiere_confirmacion` con la lista y no cambia nada: mostrásela al dueño y, con su sí, repetí con `confirmado: true`
   (quedan marcadas con su versión original). Con respaldo previo.
-- **`proponer_apagar_items`** `{cid, pid, items[], accion?: apagar|prender, motivo}` → paso 1: no cambia nada, guarda una
+- **`proponer_apagar_items`** `{cid, pid, items[], accion?: apagar|prender, motivo, version_id?}` → paso 1: no cambia nada, guarda una
   **propuesta** con la lista exacta y devuelve su id. Apagar = el ojo del presupuesto: no suma ni sale en el PDF, **no se borra**.
+  Con `version_id` busca los ítems en esa versión aunque no sea la activa; `items: ["todos"]` = todos los de esa versión.
 - **`confirmar_propuesta`** `{cid, pid, conv, propuesta, confirmacion: "dueño:<id>"}` → paso 2: solo con la respuesta del dueño
   registrada **después** de la propuesta. Verifica que el presupuesto no haya cambiado, guarda respaldo y avisa en la app.
 - **`guardar_en_base`** `{cid, pid, conv, nodo, clave, datos, confirmacion, reemplaza?}` → material, mano de obra, oficio,
