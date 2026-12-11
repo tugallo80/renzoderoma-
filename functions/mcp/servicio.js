@@ -1,8 +1,8 @@
 /**
  * Token de SERVICIO del conector MCP (sin login): para la oficina de agentes (tugallo80/oficina-rubik, función `pedido`),
- * que llama al conector desde la API de Anthropic. Ve y cotiza en TODOS los clientes, pero solo deja BORRADORES: sin
- * asignar_requerimiento (decisión del 01/12). Desde el 10/12 (Renzo) también aplica, versiona y arma el paquete del
- * contador: aplicar_al_presupuesto, activar_version y aprobar_version siguen exigiendo la confirmación dueño:<id>.
+ * que llama al conector desde la API de Anthropic. Desde el 11/12 (pedido de Renzo) ve TODAS las herramientas de su cuenta
+ * (licitaciones, pagos, compras…); las que deciden cosas del dueño siguen exigiendo su confirmación dueño:<id>, y
+ * guardar_en_base sigue limitado a materiales y mano de obra (ver acotarHerramientas).
  * Docs: docs/conector-token-servicio.md.
  *
  * Formato: `Authorization: Bearer rbk_svc_<43 caracteres base64url>`. El valor vive SOLO en Secret Manager de
@@ -22,20 +22,9 @@ const CACHE_MS = 60 * 1000;
 const SERVICIOS = {
     oficina: {
         uid: "servicio:oficina",
-        herramientas: [
-            "listar_clientes", "listar_proyectos", "crear_proyecto", "abrir_cotizacion", "registrar_mensaje_del_dueno",
-            "registrar_lectura_de_archivo", "buscar_base", "medicion_3d", "armar_borrador", "ver_borrador",
-            "listar_requerimientos", "leer_requerimiento",
-            "enviar_por_whatsapp", "enviar_por_mail",   // Kay envía; la oficina confirma con el usuario antes (functions/envios)
-            "poner_imagen_item", "poner_imagen_proyecto",   // renders propios (Blender) de la oficina como imagen del ítem / portada (nunca borran)
-            "cambiar_impuestos", "cambiar_entrega", "generar_pdf_presupuesto",   // condiciones y PDF del presupuesto (Kay lo manda por WhatsApp)
-            "crear_cliente", "ver_presupuesto", "listar_cotizaciones", "nueva_version",   // clientes y cotizar (Kay, también desde la PC de Renzo)
-            "aplicar_al_presupuesto", "activar_version", "aprobar_version",   // exigen la confirmación dueño:<id> de Renzo (la validan las herramientas)
-            "proponer_apagar_items", "confirmar_propuesta", "proponer_eliminar_items", "confirmar_eliminacion",   // propuesta → sí de Renzo → confirmar (con respaldo)
-            "paquete_contador",
-            "ver_cobros_proyecto", "ver_saldos",   // cobros y saldos, solo lectura   // Impuestos: paquete del mes para el contador (#407)
-            "guardar_en_base",   // precios que aprueba Renzo: solo materiales y mano_obra, sin reemplaza (ver acotarHerramientas)
-        ],
+        // Desde el 11/12 (pedido de Renzo): TODAS las herramientas que ve su cuenta, también licitaciones, pagos y compras.
+        // guardar_en_base sigue limitado abajo (solo materiales y mano de obra, sin reemplaza).
+        herramientas: "todas",
         clientes: null,   // null = todos los clientes; un objeto {cid: nombre} lo limita a esos
     },
 };
@@ -91,7 +80,7 @@ function clientePermitido(svc, cliente) {
 
 /** Las herramientas del conector, recortadas al servicio: solo la lista blanca y solo sus clientes. */
 function acotarHerramientas(H, svc) {
-    const permitidas = new Set(svc.herramientas);
+    const permitidas = new Set(svc.herramientas === "todas" ? H.definiciones().map((d) => d.name) : svc.herramientas);
     const defs = () => H.definiciones().filter((d) => permitidas.has(d.name));
     const conCid = new Set(defs().filter((d) => d.inputSchema && d.inputSchema.properties && d.inputSchema.properties.cid).map((d) => d.name));
     const llamar = async (almacen, uid, nombre, entrada) => {
