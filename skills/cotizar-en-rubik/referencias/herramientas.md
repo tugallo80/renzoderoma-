@@ -191,6 +191,9 @@ idempotentes. **Antes de cada cambio, decile al dueño qué vas a hacer y esper�
 - **`registrar_trabajador`** `{nombre, tipo: graficos|externo|empresa|interno|supervisor, especialidad?, telefono?, actualizar?,
   idempotencia, registrado_por}` → alta en Personal (sin sueldo), para poder licitarle. Con el sí del dueño. `buscar_trabajador`
   avisa si alguien está solo en Proveedores (ahí no sirve para licitar).
+- **`editar_trabajador`** `{worker_id | trabajador, propietario?, nombre?, tipo?, especialidad?, telefono?, empresa?, nit?,
+  email?, direccion?, nota?, idempotencia, registrado_por}` → edita la ficha de Personal (ej. el propietario de una imprenta).
+  Solo los datos que pasás; `""` borra uno. La clave no cambia y no toca el sueldo. Solo lo que dijo el dueño.
 - **`crear_licitacion`** `{cid, pid, worker_id | trabajador, alcance: [{item?, descripcion?, cant?, und?, monto}], tipo?, estado?,
   idempotencia, registrado_por}` → encarga trabajo a alguien de la base, como la pantalla de Licitaciones. `item` es el índice
   del ítem del presupuesto (`ver_presupuesto`); sin ítem, el renglón es libre. El total es la suma de los montos. `estado`:

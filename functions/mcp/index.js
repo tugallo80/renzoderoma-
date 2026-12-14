@@ -35,7 +35,7 @@ const RUTAS_MCP = [
     /^pdf_cola(\/|$)/,         // páginas de los PDF de los requerimientos (functions/pdf)
     /^personal\/[^/]+\/(nombre|solicitudes)(\/|$)/,   // copia de las licitaciones del trabajador (functions/licitaciones)
     /^personal$/,              // buscar_trabajador / crear_licitacion (solo salen id, nombre y tipo)
-    /^personal\/[^/]+(\/(tipo|especialidad|telefono|sueldo|creado_por|creado|actualizado_por))?$/,       // registrar_trabajador (alta en Personal)
+    /^personal\/[^/]+(\/(tipo|especialidad|telefono|sueldo|creado_por|creado|actualizado_por|propietario|empresa|nit|email|direccion|nota))?$/,       // registrar_trabajador (alta en Personal)
     /^operaciones_idem(\/|$)/,  // idempotencia de las operaciones (functions/operaciones)
     /^caja_chica$/, /^supervisores$/, /^cobros\/[A-Za-z0-9_-]+\/medio$/,   // ver_cobros_proyecto / ver_saldos (solo lectura: functions/mcp/cobros.js)
     /^compras_facturadas$/, /^compras$/, /^compras\/[A-Za-z0-9_-]+\/comprobante$/, /^ingresos$/, /^documentos_impuestos\/[0-9_a-]+$/,   // paquete_contador (functions/impuestos), solo lectura + caché

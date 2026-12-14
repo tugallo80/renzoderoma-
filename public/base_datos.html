@@ -144,6 +144,7 @@
                 <option value="graficos">Empresa de Gráficos / Impresión</option>
             </select>
             <input type="text" id="p-esp" class="inp-std" placeholder="Especialidad (Ej. Soldador, Plotter, CNC)">
+            <input type="text" id="p-prop" class="inp-std" maxlength="120" placeholder="Propietario / dueño (empresas e imprentas)">
             <input type="number" id="p-tel" class="inp-std" placeholder="Número de WhatsApp">
             <div id="box-sueldo"><label class="inp-lbl">Sueldo Base Mensual (Bs)</label><input type="number" id="p-sueldo" class="inp-std" placeholder="Ej: 3500"></div>
             <button class="btn-main" onclick="guardarPersonal()"><i class="ph-bold ph-floppy-disk"></i> Guardar Registro</button>
@@ -400,7 +401,7 @@ Puedo ayudarte con:<br>
                         <div class="d-info">
                             <span class="d-badge ${bCls}">${bTxt}</span>
                             <span class="d-name">${nameStr}</span>
-                            <span class="d-sub">${el.especialidad || 'General'} | <i class="ph-fill ph-whatsapp-logo"></i> ${el.telefono || 'Sin número'}</span>
+                            <span class="d-sub">${el.especialidad || 'General'}${el.propietario ? ' | Prop.: ' + String(el.propietario).replace(/</g, '&lt;') : ''} | <i class="ph-fill ph-whatsapp-logo"></i> ${el.telefono || 'Sin número'}</span>
                         </div>
                         <div class="action-btns">
                             <button class="btn-circle btn-eye" title="Modo Dios" onclick="verPerfilModoDios('${k}', '${safeTipo}')"><i class="ph-bold ph-eye"></i></button>
@@ -499,7 +500,7 @@ Puedo ayudarte con:<br>
         editKey = null;
         if(currentTab === 'pers') {
             document.getElementById('mod-pers-title').innerText = "Nuevo Personal / Taller";
-            document.getElementById('p-nom').value = ""; document.getElementById('p-esp').value = "";
+            document.getElementById('p-nom').value = ""; document.getElementById('p-esp').value = ""; document.getElementById('p-prop').value = "";
             document.getElementById('p-tel').value = ""; document.getElementById('p-sueldo').value = "";
             document.getElementById('p-tipo').value = "interno"; toggleSueldo("interno");
             document.getElementById('mod-pers').style.display = 'flex';
@@ -528,6 +529,7 @@ Puedo ayudarte con:<br>
         editKey = k; const el = dbData.pers[k];
         document.getElementById('mod-pers-title').innerText = "Editar Personal";
         document.getElementById('p-nom').value = el.nombre || ''; document.getElementById('p-esp').value = el.especialidad || '';
+        document.getElementById('p-prop').value = el.propietario || '';
         document.getElementById('p-tel').value = el.telefono || ''; document.getElementById('p-sueldo').value = el.sueldo || '';
         
         let sel = document.getElementById('p-tipo');
@@ -559,7 +561,8 @@ Puedo ayudarte con:<br>
         const tel = document.getElementById('p-tel').value.trim();
         if(!nom) return alert("El nombre es obligatorio");
         
-        const payload = { nombre: nom, tipo: tipo, especialidad: document.getElementById('p-esp').value.trim(), telefono: tel };
+        const payload = { nombre: nom, tipo: tipo, especialidad: document.getElementById('p-esp').value.trim(), telefono: tel,
+            propietario: document.getElementById('p-prop').value.trim() || null };
         payload.sueldo = (tipo === 'interno' || tipo === 'supervisor') ? (parseFloat(document.getElementById('p-sueldo').value) || 0) : null;
 
         // Editar: solo se actualizan estos campos y la clave NO cambia (Sesión 9, auditoría). Antes se hacía set (y remove si

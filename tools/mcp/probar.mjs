@@ -1144,6 +1144,13 @@ prueba('crear_licitacion y cambiar_estado_proyecto por el conector (proveedor bu
     assert.ok(D.personal.wDate.solicitudes[c.lid]);
     const alta = await ok(ent, 'registrar_trabajador', { nombre: 'Juan Grafico', tipo: 'graficos', telefono: '59170000000', idempotencia: 'wamid.t1', registrado_por: RP });
     assert.equal(alta.worker_id, 'Juan_Grafico'); assert.equal(D.personal.Juan_Grafico.tipo, 'graficos');
+    // editar la ficha: propietario (y demás datos), sin cambiar la clave
+    const ed = await ok(ent, 'editar_trabajador', { worker_id: 'Juan_Grafico', propietario: 'Juan Jesús Morales Arredondo', nit: '1234567', idempotencia: 'wamid.ed1', registrado_por: RP });
+    assert.deepEqual(ed.cambiado.sort(), ['nit', 'propietario']); assert.equal(D.personal.Juan_Grafico.propietario, 'Juan Jesús Morales Arredondo');
+    assert.equal((await ok(ent, 'buscar_trabajador', { texto: 'morales' })).trabajadores[0].worker_id, 'Juan_Grafico');
+    assert.ok((await llamar(ent, 'editar_trabajador', { worker_id: 'Juan_Grafico', propietario: 'X', registrado_por: RP })).error, 'pide idempotencia');
+    // Kay (WhatsApp) la puede usar por usar_conector: está en sus herramientas de escritura
+    assert.match((await import('node:fs')).readFileSync(new URL('../../functions/kay-api.js', import.meta.url), 'utf8'), /ESCRITURA_KAY = new Set\(\[[^\]]*"editar_trabajador"/);
     const e = await ok(ent, 'cambiar_estado_proyecto', { cid: 'cliDemo', pid: 'proyDemo', estado: 'produccion', idempotencia: 'wamid.e1', registrado_por: RP });
     assert.equal(e.estado, 'produccion'); assert.equal(D.proyectos.cliDemo.proyDemo.estado, 'produccion');
     assert.ok((await llamar(ent, 'cambiar_estado_proyecto', { cid: 'cliDemo', pid: 'proyDemo', estado: 'volando', idempotencia: 'wamid.e2', registrado_por: RP })).error);

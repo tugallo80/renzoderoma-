@@ -175,6 +175,30 @@ prueba('registrar_trabajador: alta en Personal (sin sueldo), repetido y aviso si
     assert.equal(lic(alm, c.lid).worker_id, 'Juan_Datecolor');
 });
 
+prueba('editar_trabajador: propietario y demás datos de la ficha, sin cambiar la clave ni el sueldo; por nombre o worker_id', async () => {
+    const alm = base();
+    alm.datos.personal.Datecolor_Industria_Grafica = { nombre: 'Datecolor Industria Gráfica', tipo: 'graficos', telefono: '70000000', sueldo: 0, solicitudes: { L9: { x: 1 } } };
+    const r = ok(await op(alm, 'editar_trabajador', { trabajador: 'Datecolor', propietario: 'Juan Jesús Morales Arredondo' }, KAY));
+    assert.equal(r.worker_id, 'Datecolor_Industria_Grafica'); assert.deepEqual(r.cambiado, ['propietario']); assert.equal(r.antes.propietario, null);
+    const w = alm.datos.personal.Datecolor_Industria_Grafica;
+    assert.equal(w.propietario, 'Juan Jesús Morales Arredondo'); assert.equal(w.nombre, 'Datecolor Industria Gráfica');
+    assert.deepEqual(w.solicitudes, { L9: { x: 1 } }, 'no toca sus licitaciones'); assert.equal(w.sueldo, 0, 'ni el sueldo');
+    assert.equal(w.actualizado_por.por.via, 'whatsapp'); assert.deepEqual(w.actualizado_por.cambios, ['propietario']);
+    // se encuentra por el propietario
+    assert.equal(ok(await L.atender(alm, { accion: 'trabajadores', texto: 'morales arredondo' }, DUENO)).trabajadores[0].worker_id, 'Datecolor_Industria_Grafica');
+    // varios datos y borrar uno con ""
+    const r2 = ok(await op(alm, 'editar_trabajador', { worker_id: 'Datecolor_Industria_Grafica', nit: '1234567', email: 'ventas@datecolor.bo', telefono: '+591 7111-1111', especialidad: 'Imprenta' }));
+    assert.deepEqual(r2.cambiado.sort(), ['email', 'especialidad', 'nit', 'telefono']); assert.equal(w.telefono, '+59171111111');
+    ok(await op(alm, 'editar_trabajador', { worker_id: 'Datecolor_Industria_Grafica', email: '' }));
+    assert.equal(w.email, undefined);
+    assert.equal(ok(await op(alm, 'editar_trabajador', { worker_id: 'Datecolor_Industria_Grafica', nit: '1234567' })).sin_cambios, true);
+    err(await op(alm, 'editar_trabajador', { worker_id: 'Datecolor_Industria_Grafica' }), /No hay datos/);
+    err(await op(alm, 'editar_trabajador', { worker_id: 'Datecolor_Industria_Grafica', tipo: 'jefe' }), /Tipo/);
+    err(await op(alm, 'editar_trabajador', { worker_id: 'Datecolor_Industria_Grafica', nombre: ' ' }), /vacío/);
+    err(await op(alm, 'editar_trabajador', { trabajador: 'Demo', propietario: 'X' }), /coinciden/);
+    err(await op(alm, 'editar_trabajador', { worker_id: 'noExiste', propietario: 'X' }), /No existe/);
+});
+
 prueba('ítems de una licitación existente: ver, agregar (del presupuesto y libres), cambiar precio, quitar, anular extra; contrato por diferencia', async () => {
     const alm = conEspejo(base());
     // L1: aprobada, contrato 2.548,50 con la tarea t1 (Armado) del ítem 0
