@@ -111,6 +111,28 @@ module.exports = function crear({ falla, acotar }) {
         },
         {
             def: {
+                name: "editar_trabajador",
+                title: "Editar la ficha de un trabajador o proveedor",
+                description: "Edita la ficha de alguien en Personal (Base de datos → Personal): propietario (dueño de la empresa o imprenta), nombre que se muestra, tipo, especialidad, teléfono, empresa, NIT, email, dirección y nota. Solo los datos que pasás; \"\" borra uno. La clave (worker_id) no cambia, así sus licitaciones y pagos siguen igual. No toca el sueldo. Solo lo que dijo el dueño o lo que consta en un documento: no inventes datos. Buscá a la persona con buscar_trabajador (worker_id) o pasá trabajador (nombre) si hay uno solo.",
+                inputSchema: { type: "object", properties: {
+                    worker_id: { type: "string" }, trabajador: { type: "string", maxLength: 80, description: "Nombre (si no tenés worker_id)." },
+                    propietario: { type: "string", maxLength: 120, description: "Dueño o propietario (ej. de una imprenta)." },
+                    nombre: { type: "string", maxLength: 80, description: "Nombre que se muestra (la clave no cambia)." },
+                    tipo: { type: "string", enum: ["graficos", "externo", "empresa", "interno", "supervisor"] },
+                    especialidad: { type: "string", maxLength: 80 }, telefono: { type: "string", maxLength: 20, description: "WhatsApp, con código de país (591…)." },
+                    empresa: { type: "string", maxLength: 120 }, nit: { type: "string", maxLength: 20 }, email: { type: "string", maxLength: 120 },
+                    direccion: { type: "string", maxLength: 200 }, nota: { type: "string", maxLength: 500 },
+                    idempotencia: IDEM, registrado_por: REGISTRADO_POR,
+                }, required: ["idempotencia", "registrado_por"] },
+                annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+            },
+            async correr(almacen, uid, e) {
+                const { registrado_por, ...args } = e;
+                return lic(almacen, uid, "editar_trabajador", args, quienDe(uid, registrado_por));
+            },
+        },
+        {
+            def: {
                 name: "crear_licitacion",
                 title: "Crear una licitación",
                 description: "Crea una licitación (encargo a un trabajador o proveedor de la base) con la misma lógica que la pantalla de Licitaciones: copia para el trabajador, responsable en los ítems del presupuesto si queda aprobada, historial. PEDÍ EL SÍ DEL DUEÑO ANTES (a quién, qué y por cuánto). alcance: renglones {item?: índice del ítem del presupuesto (ver_presupuesto), descripcion?, detalle? (descripción larga para la ficha del PDF), cant?, und?, monto}; el total es la suma de los montos. estado: enviado (propuesta al trabajador, por defecto) o aprobado (adjudicación directa). tipo: mano_de_obra (por defecto), grafico (imprenta), llave_en_mano, supervision. Trabajador por worker_id (buscar_trabajador) o por nombre si hay uno solo que coincide. Si el presupuesto tiene versiones, solo se licitan ítems de la versión de trabajo (la aprobada; si no, la activa): los índices de otra versión se rechazan, y la licitación queda marcada con esa versión (version_id, version_nombre).",

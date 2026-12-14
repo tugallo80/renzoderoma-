@@ -14,6 +14,8 @@
  *   trabajadores         {texto?}                       → personas y proveedores de la base (worker_id, nombre, tipo); avisa si
  *                                                         el nombre está solo en Proveedores (base_datos), que no sirve para licitar
  *   registrar_trabajador {nombre, tipo, especialidad?, telefono?, actualizar?} → alta en Personal (como base_datos.html), sin sueldo
+ *   editar_trabajador    {worker_id | trabajador, propietario?, nombre?, tipo?, especialidad?, telefono?, empresa?, nit?, email?,
+ *                        direccion?, nota?} → edita la ficha de Personal (la clave no cambia; sin sueldo); "" borra un dato
  *   ver                  {lid}                          → tareas (ítems) con su clave y extras
  *   agregar_items        {lid, alcance}  · cambiar_item {lid, tarea, monto, cant?, descripcion?} · quitar_item {lid, tarea, motivo}
  *                        → el contrato se ajusta por DIFERENCIA (respeta un precio negociado) · anular_extra {lid, extra, motivo}
@@ -49,7 +51,7 @@ const RUTAS = [
     /^clientes$/,
     /^personal\/[^/]+\/(nombre|solicitudes)(\/|$)/,
     /^personal$/,                                                    // buscar trabajador/proveedor por nombre (solo id, nombre y tipo salen)
-    /^personal\/[^/]+(\/(tipo|especialidad|telefono|sueldo|creado_por|creado|actualizado_por))?$/,                                             // registrar_trabajador (alta, como base_datos.html)
+    /^personal\/[^/]+(\/(tipo|especialidad|telefono|sueldo|creado_por|creado|actualizado_por|propietario|empresa|nit|email|direccion|nota))?$/,                                             // registrar_trabajador (alta, como base_datos.html)
     /^base_datos\/proveedores$/,                                     // avisar si alguien está como proveedor y no en Personal
     /^proyectos\/[^/]+\/[^/]+\/presupuesto\/items(\/\d+)?$/,          // alcance desde los ítems del presupuesto (crear)
     /^proyectos\/[^/]+\/[^/]+\/presupuesto\/versiones$/,              // versión de trabajo (solo se licitan sus ítems)
@@ -341,8 +343,8 @@ OPS.trabajadores = async function (almacen, b) {
     const q = sinAcentos(b.texto);
     const ps = (await almacen.leer("personal")) || {};
     const lista = Object.entries(ps).filter(([k, w]) => w && typeof w === "object" && typeof w.nombre === "string" && C.ID.test(k))
-        .map(([k, w]) => ({ worker_id: k, nombre: w.nombre, tipo: w.tipo || w.rol || null, especialidad: w.especialidad || w.rubro || null, empresa: w.empresa || null }))
-        .filter((w) => !q || sinAcentos([w.nombre, w.empresa, w.especialidad].filter(Boolean).join(" ")).includes(q));
+        .map(([k, w]) => ({ worker_id: k, nombre: w.nombre, tipo: w.tipo || w.rol || null, especialidad: w.especialidad || w.rubro || null, empresa: w.empresa || null, propietario: w.propietario || undefined }))
+        .filter((w) => !q || sinAcentos([w.nombre, w.empresa, w.especialidad, w.propietario].filter(Boolean).join(" ")).includes(q));
     const r = { total: lista.length, trabajadores: lista.slice(0, 30) };
     if (q && !lista.length) {
         // ¿Está en Proveedores (base_datos/proveedores)? Ahí no sirve para licitar: tiene que estar en Personal.
@@ -376,6 +378,47 @@ OPS.registrar_trabajador = async function (almacen, b, quien) {
     await almacen.actualizarVarios(m);
     return { ok: true, worker_id: wid, op: existe == null ? "alta" : "actualizado", trabajador: Object.assign({ worker_id: wid }, datos) };
 };
+
+/** Datos de la ficha de Personal que se pueden editar (además de nombre, tipo y teléfono), con su largo máximo. */
+const CAMPOS_FICHA = { propietario: 120, especialidad: 80, empresa: 120, nit: 20, email: 120, direccion: 200, nota: 500 };
+OPS.editar_trabajador = async function (almacen, b, quien) {
+    let wid = b.worker_id ? String(b.worker_id) : null;
+    if (!wid) {
+        const t = texto(b.trabajador, 80) || falla("Falta worker_id o el nombre del trabajador (trabajador).");
+        const r = await OPS.trabajadores(almacen, { texto: t });
+        const exacto = r.trabajadores.filter((w) => sinAcentos(w.nombre) === sinAcentos(t));
+        const cand = exacto.length === 1 ? exacto : r.trabajadores;
+        if (cand.length !== 1) falla(cand.length ? `Hay ${cand.length} que coinciden con "${t}": ${cand.slice(0, 8).map((w) => `${w.nombre} (${w.worker_id})`).join(", ")}. Pasá worker_id.` : `No hay nadie en Personal que coincida con "${t}".`, cand.length ? 409 : 404);
+        wid = cand[0].worker_id;
+    }
+    if (!C.ID.test(wid)) falla("worker_id inválido.");
+    const ruta = `personal/${wid}`;
+    const actual = await almacen.leer(ruta);
+    if (!actual || typeof actual !== "object" || typeof actual.nombre !== "string") falla(`No existe ${wid} en Personal.`, 404);
+    const nuevo = {};
+    if (b.nombre !== undefined) { const n = texto(b.nombre, 80); if (!n) falla("El nombre no puede quedar vacío."); nuevo.nombre = n; }
+    if (b.tipo !== undefined) nuevo.tipo = TIPOS_PERSONAL.includes(b.tipo) ? b.tipo : falla(`Tipo inválido: ${TIPOS_PERSONAL.join(", ")}.`);
+    if (b.telefono !== undefined) nuevo.telefono = String(b.telefono || "").replace(/[^\d+]/g, "").slice(0, 20);
+    Object.keys(CAMPOS_FICHA).forEach((k) => { if (b[k] !== undefined) nuevo[k] = texto(b[k], CAMPOS_FICHA[k]) || null; });
+    if (!Object.keys(nuevo).length) falla("No hay datos para cambiar.");
+    // "" o null borran el dato (el teléfono y la especialidad quedan en "", como los guarda la pantalla)
+    const guardado = (k, v) => (v == null || v === "" ? (k === "telefono" || k === "especialidad" ? "" : null) : v);
+    const igual = (x, y) => (x == null || x === "" ? null : x) === (y == null || y === "" ? null : y);
+    const cambios = Object.keys(nuevo).filter((k) => !igual(actual[k], nuevo[k]));
+    if (!cambios.length) return { ok: true, worker_id: wid, sin_cambios: true, ficha: fichaDe(wid, actual) };
+    const antes = {}; cambios.forEach((k) => { antes[k] = actual[k] == null ? null : actual[k]; });
+    const m = {};
+    cambios.forEach((k) => { m[`${ruta}/${k}`] = guardado(k, nuevo[k]); });
+    m[`${ruta}/actualizado_por`] = { por: quien, fecha: almacen.ahora(), cambios, antes };
+    await almacen.actualizarVarios(m);
+    const despues = Object.assign({}, actual); cambios.forEach((k) => { despues[k] = m[`${ruta}/${k}`]; });
+    return { ok: true, worker_id: wid, cambiado: cambios, antes, ficha: fichaDe(wid, despues) };
+};
+function fichaDe(wid, w) {
+    const f = { worker_id: wid, nombre: w.nombre, tipo: w.tipo || null, telefono: w.telefono || null };
+    Object.keys(CAMPOS_FICHA).forEach((k) => { if (w[k] != null && w[k] !== "") f[k] = w[k]; });
+    return f;
+}
 
 /** Crear una licitación desde Kay/Claude: alcance simple → mismas tareas que arma licitaciones.html → guardar. */
 /** Un renglón del alcance → [clave, tarea] con la forma que arma licitaciones.html (ítem del presupuesto o renglón libre). */
