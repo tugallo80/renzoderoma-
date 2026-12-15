@@ -19,8 +19,14 @@
         // Registrar Service Worker — requerido por Chrome Android para PWA install prompt
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/sw-cliente.js')
-                    .catch(err => console.warn('SW registro fallido:', err));
+                // (15/12) solo para esta página: con scope "/" la app de clientes se adueñaba de todo rubikbolivia.com
+                // (el hub instalado abría el portal del cliente). El registro viejo en "/" se da de baja.
+                navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => {
+                    if (r.scope === location.origin + '/' && r.active && /\/sw-cliente\.js$/.test(r.active.scriptURL)) r.unregister();
+                })).catch(() => {}).finally(() => {
+                    navigator.serviceWorker.register('/sw-cliente.js', { scope: '/cliente-view.html' })
+                        .catch(err => console.warn('SW registro fallido:', err));
+                });
             });
         }
     </script>

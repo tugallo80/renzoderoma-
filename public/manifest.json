@@ -2,6 +2,7 @@
   "name": "Rubik OS",
   "short_name": "Rubik",
   "description": "Hub Administrativo Rubik Bolivia",
+  "id": "/login.html",
   "start_url": "/login.html",
   "scope": "/",
   "display": "standalone",
