@@ -75,6 +75,9 @@ corregí y reintentá; si falta un dato, preguntalo.
     crédito), con los recargos de su tipo. Si las filas que restan dan vuelta el signo del ítem, queda con aviso SIGNO y no se aplica.
   - `confirmar_supuestos {item?, confirmacion: "dueño:<id>"}`
   - `quitar {item} | {item, tipo, fila} | {capitulo}`
+  - `debajo_de` (en `item` / `item_desde_3d`): id de otro ítem (del borrador o del presupuesto) para que quede justo
+    debajo (ej. las patas debajo de su bastidor). `mover {item, capitulo?, debajo_de?, posicion?}` reordena el borrador.
+    Al aplicar, el presupuesto queda en el orden del borrador.
   - `recargos {cs, ind, util, origen, item?}` — **solo si el dueño da los porcentajes**. Con `item`, son los de ese ítem
     solo (respetá los ítems que el dueño dejó con recargos distintos: ver `ver_presupuesto {item}` → `recargos`).
   - En `item` también: `recargos: {cs?, ind?, util?, origen: "dueño:<id>"}` → recargos PROPIOS de ese ítem (lo que no
@@ -108,6 +111,10 @@ corregí y reintentá; si falta un dato, preguntalo.
 - **`proponer_apagar_items`** `{cid, pid, items[], accion?: apagar|prender, motivo, version_id?}` → paso 1: no cambia nada, guarda una
   **propuesta** con la lista exacta y devuelve su id. Apagar = el ojo del presupuesto: no suma ni sale en el PDF, **no se borra**.
   Con `version_id` busca los ítems en esa versión aunque no sea la activa; `items: ["todos"]` = todos los de esa versión.
+- **`proponer_ordenar`** `{cid, pid, movimientos[], motivo, version_id?}` → paso 1 para **ordenar** (como el botón "Mover"):
+  ítem `{item, capitulo?, debajo_de?, arriba_de?, posicion?: inicio|fin}`, capítulo `{capitulo, debajo_de_capitulo |
+  "inicio"}`. No cambia nada: devuelve el orden resultante con los n nuevos. Con el sí del dueño → `confirmar_propuesta`.
+  Solo cambia el orden (no precios ni ids); licitaciones, cronograma y artes siguen apuntando al mismo ítem.
 - **`proponer_eliminar_items`** `{cid, pid, version_id, items[], motivo, confirmado_ataduras?}` → paso 1 para **borrar**
   (ej. duplicados): no cambia nada, devuelve la lista exacta (n, nombre, total), los capítulos que quedan vacíos (también se
   borran) y la propuesta. Si un ítem tiene licitaciones, cronograma, producción o compras, no propone: devuelve esas

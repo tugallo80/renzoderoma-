@@ -20,6 +20,7 @@ const { acotar } = require("../agente/almacen");
 const IMG = require("./imagen");
 const V = require("../agente/compartido/versiones.js");   // versiones del presupuesto (public/js/versiones.js)
 const VER = require("../proyectos/versiones");            // operaciones de versiones del servidor (con respaldo)
+const ORD = require("../proyectos/ordenar");              // ordenar el presupuesto (botón "Mover" de la app), reubicando licitaciones y cronograma
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -174,6 +175,34 @@ async function tomarPropuesta(almacen, al, e, tipos, otraHerramienta) {
     const tomada = await al.transaccion(rutaP, (cur) => (cur == null ? null : cur.estado === "pendiente" ? Object.assign({}, cur, { estado: "aplicando" }) : undefined));
     if (!tomada.ok || !tomada.valor || tomada.valor.estado !== "aplicando") falla("la propuesta ya se está aplicando o se aplicó");
     return { prop, ref, ahora, rutaP };
+}
+
+/** confirmar_propuesta de proponer_ordenar: misma foto de la versión → respaldo → orden nuevo + referencias reubicadas. */
+async function confirmarOrden(almacen, al, e, uid, { prop, ref, ahora, rutaP, RC }) {
+    const base = `proyectos/${e.cid}/${e.pid}`;
+    const alRef = acotar(almacen, RUTAS.aplicar(e.cid, e.pid).concat(ORD.RUTAS_REF));
+    const pres = (await al.leer(`${base}/presupuesto`)) || {};
+    const items = V.comoLista(pres.items);
+    let plan;
+    try { plan = ORD.planear(items, prop.version_id, prop.movimientos); } catch (err) { if (!(err instanceof ORD.ErrorOrden)) throw err; plan = null; }
+    const foto = plan ? JSON.stringify(plan.slots.map((n) => [n, items[n].id || null, items[n].type === "chapter" ? "§" + (items[n].name || "") : (items[n].desc || "")])) : null;
+    if (!plan || foto !== prop.foto) {
+        await al.actualizar(rutaP, { estado: "vencida", motivo_vencida: "el presupuesto cambió" });
+        falla("el presupuesto cambió desde la propuesta (se agregaron, movieron o renombraron filas): volvé a proponer");
+    }
+    const refs = await ORD.leerReferencias(alRef, base);
+    const dia = new Date(ahora - 4 * 3600 * 1000).toISOString().slice(0, 10);
+    const respaldo = await al.agregar(`respaldos_agente/${dia}`, { ruta: `${base}/presupuesto/items`, antes: JSON.stringify(pres.items || null), referencias_antes: JSON.stringify(refs), motivo: `confirmar_propuesta ${e.propuesta} (ordenar)`, fecha: ahora, uid });
+    const nuevos = ORD.reordenar(items, plan, prop.version_id, !!pres.versiones);
+    const cambiosRef = ORD.cambiosReferencias(base, refs, plan.mapa);
+    await alRef.actualizarVarios(Object.assign({ [`${base}/presupuesto/items`]: JSON.parse(JSON.stringify(nuevos)) }, cambiosRef));
+    await al.actualizar(rutaP, { estado: "aplicada", aplicada: ahora, confirmacion: `dueño:${ref}`, respaldo: `respaldos_agente/${dia}/${respaldo}` });
+    const texto = `Presupuesto ordenado (${prop.motivo}): ${(prop.hechos || []).join("; ")}.`;
+    await al.agregar(`${RC}/conversacion/mensajes`, { rol: "aviso", fecha: ahora, texto: `↕ ${texto}` });
+    await anotarParaLaApp(al, e.cid, e.pid, e.conv, texto);
+    return { ok: true, ordenado: prop.hechos, movidas: Object.keys(plan.mapa).length, referencias_reubicadas: Object.keys(cambiosRef).length || undefined,
+        respaldo: `respaldos_agente/${dia}/${respaldo}`, orden: ORD.vistaPrevia(ORD.planear(nuevos, prop.version_id, [])),
+        aviso: "Si el dueño tiene el presupuesto abierto en la app, que lo recargue antes de editarlo." };
 }
 
 /** Corre una operación de versiones del servidor (functions/proyectos/versiones.js): respaldo, historial e idempotencia. */
@@ -719,9 +748,28 @@ const HERRAMIENTAS = [
             const rutaPres = `proyectos/${e.cid}/${e.pid}/presupuesto`;
             const pres = (await al.leer(rutaPres)) || {};
             const dia = new Date(ahora - 4 * 3600 * 1000).toISOString().slice(0, 10);
-            const respaldo = await al.agregar(`respaldos_agente/${dia}`, { ruta: rutaPres, antes: pres.items ? JSON.stringify(pres.items) : null, motivo: "aplicar_al_presupuesto (conector Claude)", conv: e.conv, version: nb.version, fecha: ahora, uid });
+            const base = `proyectos/${e.cid}/${e.pid}`;
+            const alRef = acotar(almacen, RUTAS.aplicar(e.cid, e.pid).concat(ORD.RUTAS_REF));
+            const refs = await ORD.leerReferencias(alRef, base);
+            const respaldo = await al.agregar(`respaldos_agente/${dia}`, { ruta: rutaPres, antes: pres.items ? JSON.stringify(pres.items) : null, referencias_antes: JSON.stringify(refs), motivo: "aplicar_al_presupuesto (conector Claude)", conv: e.conv, version: nb.version, fecha: ahora, uid });
             const r = B.aplicarAlPresupuesto(V.comoLista(pres.items), items);   // con huecos: nada se corre de lugar
-            await al.escribir(`${rutaPres}/items`, JSON.parse(JSON.stringify(r.data)));
+            // el orden del borrador (16/12): lo nuevo queda en su lugar (no al final) y lo que se movió en el borrador se
+            // mueve igual; licitaciones, cronograma y artes se reubican para seguir apuntando al mismo ítem
+            let datos = r.data, cambiosRef = {}, ordenado;
+            try {
+                const vidO = vid || V.deTrabajo(presV.versiones, todasV);
+                const movs = ORD.movimientosDelBorrador(nb, datos, vidO, new Set(items.filter((x) => x.type === "item").map((x) => x.id)));
+                const plan = movs.length ? ORD.planear(datos, vidO, movs) : null;
+                if (plan && Object.keys(plan.mapa).length) {
+                    datos = ORD.reordenar(datos, plan, vidO, !!presV.versiones);
+                    cambiosRef = ORD.cambiosReferencias(base, refs, plan.mapa);
+                    ordenado = plan.hechos;
+                    // un capítulo que entró recién y quedó sin ítems (todos fueron debajo de ítems de otro capítulo) no se deja vacío
+                    const antes = new Set(V.comoLista(pres.items).map((x) => x && x.id).filter(Boolean));
+                    ORD.bloques(datos, vidO).capitulos.forEach((c) => { if (!c.items.length && c.cap.item.id && !antes.has(c.cap.item.id)) datos[c.cap.n] = null; });
+                }
+            } catch (err) { if (!(err instanceof ORD.ErrorOrden)) throw err; ordenado = [`no se pudo ordenar: ${err.message}`]; }
+            await alRef.actualizarVarios(Object.assign({ [`${rutaPres}/items`]: JSON.parse(JSON.stringify(datos)) }, cambiosRef));
             await al.escribir(`${RC}/borrador/aplicado`, { fecha: ahora, version: nb.version, agregados: r.agregados, actualizados: r.actualizados, por: uid, via: "claude" });
             await al.agregar(`${RC}/conversacion/mensajes`, { rol: "aviso", fecha: ahora, texto: `✅ Borrador v${nb.version} aplicado al presupuesto desde Claude: ${r.agregados} ítems nuevos${r.actualizados ? `, ${r.actualizados} actualizados` : ""} (Bs ${nb.total}).` });
             let anterior, enVersion;
@@ -738,7 +786,7 @@ const HERRAMIENTAS = [
                         siguiente: "Los ítems de la versión anterior siguen sumando al total. Preguntale al dueño si los apaga (el ojo: no se borran) y, si dice que sí, proponer_apagar_items con sus ids → confirmar_propuesta." };
                 }
             }
-            return { ok: true, agregados: r.agregados, actualizados: r.actualizados, total_borrador: nb.total, respaldo: `respaldos_agente/${dia}/${respaldo}`, version_anterior: anterior, version: enVersion,
+            return { ok: true, agregados: r.agregados, actualizados: r.actualizados, total_borrador: nb.total, orden: ordenado, respaldo: `respaldos_agente/${dia}/${respaldo}`, version_anterior: anterior, version: enVersion,
                 no_aplicados_por_supuestos: pendientes.length ? pendientes : undefined,
                 recargos_conservados: r.recargos_conservados.length ? { items: r.recargos_conservados.map((x) => ({ id: x.id, desc: x.desc, recargos: `${x.recargos.cs}/${x.recargos.ind}/${x.recargos.util} % cs/ind/util`, pu: x.pu })),
                     nota: "Estos ítems tenían recargos puestos a mano en la app: se conservaron (el borrador no traía recargos propios para ellos). Contale al dueño. Si quiere cambiarlos: armar_borrador → item con recargos {cs, ind, util, origen: dueño:<id>} y aplicar de nuevo." } : undefined,
@@ -798,9 +846,49 @@ const HERRAMIENTAS = [
     },
     {
         def: {
+            name: "proponer_ordenar",
+            title: "Proponer ordenar el presupuesto",
+            description: "Paso 1 de 2 para ORDENAR el presupuesto, con la lógica del botón \"Mover\" de la app: mover ítems a otro capítulo o a un lugar exacto, y reordenar capítulos. No cambia nada: guarda una PROPUESTA con el orden resultante (capítulos con sus ítems y su n nuevo) y devuelve su id. Mostrásela al dueño; si dice que sí, registrá su mensaje y llamá confirmar_propuesta. Trabaja sobre la versión de trabajo o version_id; solo cambia el orden (no precios ni ids) y las filas de otras versiones no se mueven. Las licitaciones, el cronograma y las artes de producción se reubican para seguir apuntando al mismo ítem. Vence en 24 h.",
+            inputSchema: { type: "object", properties: {
+                cid: P_CID, pid: P_PID,
+                version_id: { type: "string", description: "Opcional: versión (de ver_presupuesto → versiones). Por defecto, la de trabajo." },
+                movimientos: { type: "array", minItems: 1, maxItems: 100, description: "En orden. Ítem: {item, capitulo?, debajo_de?, arriba_de?, posicion?: \"inicio\"|\"fin\"} (item, debajo_de y arriba_de: id o n de ver_presupuesto; capitulo: id, n o nombre). Capítulo entero: {capitulo, debajo_de_capitulo: <capítulo> | \"inicio\"}.",
+                    items: { type: "object", properties: {
+                        item: { type: "string" }, capitulo: { type: "string" }, debajo_de: { type: "string" }, arriba_de: { type: "string" },
+                        posicion: { type: "string", enum: ["inicio", "fin"] }, debajo_de_capitulo: { type: "string" } } } },
+                motivo: { type: "string", maxLength: 300, description: "Ej. \"patas debajo de su bastidor\"." },
+            }, required: ["cid", "pid", "movimientos", "motivo"] },
+            annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+        },
+        async correr(almacen, uid, e) {
+            await proyecto(almacen, e, false);
+            const al = acotar(almacen, RUTAS.aplicar(e.cid, e.pid));
+            const pres = (await al.leer(`proyectos/${e.cid}/${e.pid}/presupuesto`)) || {};
+            const items = V.comoLista(pres.items);
+            const vid = e.version_id ? String(e.version_id) : V.deTrabajo(pres.versiones, items);
+            const vv = pres.versiones ? V.buscar(pres.versiones, vid, items) : null;
+            if (pres.versiones && !vv) falla(`no existe la versión ${vid} (mirá ver_presupuesto → versiones)`);
+            if (!pres.versiones && e.version_id && vid !== "v1") falla("este presupuesto no tiene versiones: no hace falta version_id");
+            let plan;
+            try { plan = ORD.planear(items, vid, e.movimientos); } catch (err) { if (err instanceof ORD.ErrorOrden) falla(err.message); throw err; }
+            if (!Object.keys(plan.mapa).length) return { propuesta: null, aviso: "Con esos movimientos el orden queda igual: no hay nada que proponer.", orden: ORD.vistaPrevia(plan) };
+            const at = await VER.atadurasItems(acotar(almacen, VER.RUTAS), `proyectos/${e.cid}/${e.pid}`, items, Object.keys(plan.mapa).map(Number).filter((n) => items[n] && items[n].type !== "chapter"));
+            const ahora = almacen.ahora();
+            // foto de las filas de la versión: si cambia algo antes de confirmar, la propuesta no se aplica
+            const foto = plan.slots.map((n) => [n, items[n].id || null, items[n].type === "chapter" ? "§" + (items[n].name || "") : (items[n].desc || "")]);
+            const id = await al.agregar(`proyectos/${e.cid}/${e.pid}/agente/propuestas`, { tipo: "ordenar", version_id: vid, movimientos: JSON.parse(JSON.stringify(e.movimientos)), foto: JSON.stringify(foto),
+                hechos: plan.hechos, motivo: String(e.motivo).slice(0, 300), creada: ahora, vence: ahora + 24 * 3600 * 1000, estado: "pendiente", uid });
+            return { propuesta: id, version: vv ? { version_id: vid, nombre: vv.nombre, estado: vv.estado } : undefined,
+                cambios: plan.hechos, orden_resultante: ORD.vistaPrevia(plan),
+                se_reubican: at.length ? at.map((a) => `${a.tipo}${a.nombre ? " «" + a.nombre + "»" : ""} de «${a.desc}» (sigue apuntando al mismo ítem)`) : undefined,
+                como_confirmar: `Mostrale el orden resultante al dueño (propuesta ${id}). Si dice que sí, registrá su respuesta con registrar_mensaje_del_dueno y llamá confirmar_propuesta {propuesta: "${id}", confirmacion: "dueño:<id>"}. Nada cambió todavía.` };
+        },
+    },
+    {
+        def: {
             name: "confirmar_propuesta",
             title: "Confirmar una propuesta",
-            description: "Paso 2 de 2: aplica una propuesta (de proponer_apagar_items) SOLO con la confirmación explícita del dueño: su mensaje registrado DESPUÉS de la propuesta (dueño:<id>), que no haya confirmado otra. Verifica que el presupuesto no haya cambiado desde la propuesta, guarda una copia en /respaldos_agente y deja aviso en la conversación. Un solo uso.",
+            description: "Paso 2 de 2: aplica una propuesta (de proponer_apagar_items o proponer_ordenar) SOLO con la confirmación explícita del dueño: su mensaje registrado DESPUÉS de la propuesta (dueño:<id>), que no haya confirmado otra. Verifica que el presupuesto no haya cambiado desde la propuesta, guarda una copia en /respaldos_agente y deja aviso en la conversación. Un solo uso.",
             inputSchema: conProyecto({ type: "object", properties: {
                 propuesta: { type: "string", description: "Id de la propuesta." },
                 confirmacion: { type: "string", description: "dueño:<id del mensaje donde el dueño dice que sí>." },
@@ -812,7 +900,8 @@ const HERRAMIENTAS = [
             await proyecto(almacen, e, true);
             const al = acotar(almacen, RUTAS.aplicar(e.cid, e.pid));
             const RC = R.raizConv(e.cid, e.pid, e.conv);
-            const { prop, ref, ahora, rutaP } = await tomarPropuesta(almacen, al, e, ["apagar_items", "prender_items"], "confirmar_eliminacion");
+            const { prop, ref, ahora, rutaP } = await tomarPropuesta(almacen, al, e, ["apagar_items", "prender_items", "ordenar"], "confirmar_eliminacion");
+            if (prop.tipo === "ordenar") return confirmarOrden(almacen, al, e, uid, { prop, ref, ahora, rutaP, RC });
             const rutaItems = `proyectos/${e.cid}/${e.pid}/presupuesto/items`;
             const crudo = await al.leer(rutaItems);
             const items = V.comoLista(crudo);   // con huecos: n = posición real; al escribir no se corre nada
