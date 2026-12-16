@@ -118,6 +118,28 @@
         return null;
     }
 
+    /**
+     * Ordenar (16/12): deja el ítem it justo DEBAJO de ref. Si ref es un ítem del borrador, lo mueve ahí (a su capítulo).
+     * Si no está en el borrador, ref es el id de un ítem del PRESUPUESTO: queda anotado (it.debajo_de) y se ubica ahí
+     * al aplicar. Devuelve un error (texto) o null.
+     */
+    function ubicarDebajo(b, it, ref) {
+        var r = txt(ref, 200);
+        if (!r) return 'debajo_de: falta el id del ítem';
+        var t = buscarItem(b, r);
+        if (t && t.item === it) return 'debajo_de: no puede ser el mismo ítem';
+        if (t) {
+            b.capitulos.forEach(function (c) { c.items = c.items.filter(function (x) { return x !== it; }); });
+            t.capitulo.items.splice(t.capitulo.items.indexOf(t.item) + 1, 0, it);
+            delete it.debajo_de;
+            return null;
+        }
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(r)) return 'debajo_de: ' + r + ' no es un ítem del borrador ni un id del presupuesto';
+        it.debajo_de = r;   // id del presupuesto: se ubica al aplicar
+        return null;
+    }
+    function quitarDeCapitulos(b, it) { b.capitulos.forEach(function (c) { c.items = c.items.filter(function (x) { return x !== it; }); }); }
+
     // ------------------------------------------------------------------ filas
     function precioBase(clave, tipo, ctx) {
         var nodo = tipo === 'mo' ? 'mano_obra' : 'materiales';
@@ -414,7 +436,24 @@
                 }
                 if (!ex) cap.items.push(it);
                 else if (cap !== ex.capitulo) { ex.capitulo.items = ex.capitulo.items.filter(function (x) { return x !== it; }); cap.items.push(it); }
+                if (op.debajo_de) { var ed = ubicarDebajo(b, it, op.debajo_de); if (ed) { if (!ex) quitarDeCapitulos(b, it); throw new Error(ed); } }
                 r.ok = true; r.id = it.id; return;
+            }
+            case 'mover': {
+                // reordenar el borrador: {item, capitulo?, debajo_de?, posicion?: "inicio"|"fin"}
+                var em = buscarItem(b, op.item);
+                if (!em) throw new Error('no existe el ítem ' + op.item);
+                if (op.debajo_de) {
+                    if (op.capitulo) { var cd = buscarItem(b, op.debajo_de), cc = buscarCapitulo(b, op.capitulo); if (cd && cc && cd.capitulo !== cc) throw new Error('mover: ' + op.debajo_de + ' no está en el capítulo ' + op.capitulo); }
+                    var edm = ubicarDebajo(b, em.item, op.debajo_de); if (edm) throw new Error(edm);
+                } else if (op.capitulo || op.posicion) {
+                    var cm = op.capitulo ? buscarCapitulo(b, op.capitulo) : em.capitulo;
+                    if (!cm) throw new Error('no existe el capítulo ' + op.capitulo);
+                    quitarDeCapitulos(b, em.item);
+                    if (op.posicion === 'inicio') cm.items.unshift(em.item); else cm.items.push(em.item);
+                    delete em.item.debajo_de;
+                } else throw new Error('mover: indicá capitulo, debajo_de o posicion');
+                r.ok = true; r.id = em.item.id; return;
             }
             case 'fila': {
                 var t = TIPOS_FILA.indexOf(op.tipo) >= 0 ? op.tipo : null;

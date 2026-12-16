@@ -239,6 +239,8 @@ Operaciones (campo "op"):
   · resta: true → la fila RESTA dentro del ítem (q y p positivos; ej. en un crédito, el "despegado" o el "transporte" que se descuentan). Lleva los recargos de su tipo. Si las filas que restan dan vuelta el signo del ítem (un normal en negativo o un crédito en positivo), el ítem queda con aviso SIGNO y no se puede aplicar al presupuesto.
 - confirmar_supuestos {item?, confirmacion: dueño:<mensaje>}: cuando el dueño acepta tu propuesta (sin item: todos).
 - quitar {item} | {item, tipo, fila: n} | {capitulo}.
+- debajo_de (en item e item_desde_3d): id de otro ítem para que éste quede JUSTO DEBAJO (ej. "Patas para bastidor X" debajo del bastidor X). Si es un ítem del borrador, lo ubica ahí (en su capítulo); si es el id de un ítem del presupuesto, queda anotado y al aplicar se inserta debajo de él.
+- mover {item, capitulo?, debajo_de?, posicion?: "inicio"|"fin"}: reordena el borrador. Al aplicar, el presupuesto queda en el orden del borrador (lo nuevo en su lugar, no al final).
 - recargos {cs, ind, util, origen}: cargas sociales, indirectos y utilidad en %; origen "base:presupuesto/recargos" (los del presupuesto) o "dueño:<mensaje>". Si no se cargan, se usan los del presupuesto.
   · Con item: recargos de ESE ítem solo (el dueño lo dejó con recargos distintos; ej. lo que ya tenía en el presupuesto). Lo que no se da sale de los generales. Con item y sin cs/ind/util (y origen dueño:), vuelve a los generales.
 - recargos en item/item_desde_3d: {cs, ind, util, origen: "dueño:<id>"} → recargos PROPIOS de ese ítem (lo que no se da sale de los generales); null = vuelve a los generales. Solo con origen dueño: (los recargos los decide el dueño). Cada ítem del resumen dice qué recargos usa (propios o generales) y su pu. Al aplicar, quedan en el APU del ítem del presupuesto (lo mismo que el dueño cambia a mano en la app); si en la app el dueño ya les había puesto recargos a mano y el borrador no trae propios, se conservan los de la app.
@@ -246,7 +248,9 @@ Operaciones (campo "op"):
             input_schema: {
                 type: "object",
                 properties: {
-                    operaciones: { type: "array", items: { type: "object", properties: { op: { type: "string", enum: ["capitulo", "item", "item_desde_3d", "fila", "quitar", "recargos", "confirmar_supuestos"] },
+                    operaciones: { type: "array", items: { type: "object", properties: { op: { type: "string", enum: ["capitulo", "item", "item_desde_3d", "fila", "quitar", "recargos", "confirmar_supuestos", "mover"] },
+                        debajo_de: { type: "string", description: "item/item_desde_3d/mover: id del ítem (del borrador o del presupuesto) debajo del cual va." },
+                        posicion: { type: "string", enum: ["inicio", "fin"], description: "mover: al inicio o al final del capítulo." },
                         signo: { type: "string", enum: ["negativo", "normal"], description: "item/item_desde_3d: negativo = crédito/descuento que resta al total." },
                         resta: { type: "boolean", description: "fila: true = la fila resta dentro del ítem." } }, required: ["op"] } },
                 },

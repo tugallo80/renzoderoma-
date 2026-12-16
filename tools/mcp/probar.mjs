@@ -586,6 +586,87 @@ prueba('caso Michelob: versión nueva SIN copia por defecto o eligiendo ítems, 
     assert.ok(pr4.propuesta); assert.ok(pr4.ataduras.length);
 });
 
+prueba('ordenar: proponer_ordenar → sí del dueño → confirmar_propuesta; mover ítems y capítulos, reubicar licitación, cronograma y artes; borrador con debajo_de y mover', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const proy = ent.almacen.datos.proyectos.cliDemo.proyDemo;
+    proy.presupuesto.items.push({ type: 'chapter', id: 'capL', name: 'LETREROS' },
+        { type: 'item', id: 'lA', desc: 'Letrero A', cant: 1, pu: 100 }, { type: 'item', id: 'bast', desc: 'Bastidor X', cant: 1, pu: 200 }, { type: 'item', id: 'lB', desc: 'Letrero B', cant: 1, pu: 300 });
+    proy.licitaciones = { L1: { estado: 'aprobado', worker_name: 'Juan', tareas: { t1: { originIdx: 5, desc: 'Bastidor X' } } } };
+    proy.gantt = { items: { 5: { subtasks: { s: { n: 'armar bastidor' } } } } };
+    proy.artes_data = { 1: { arte: 'mesa' } };
+    const { conv } = await ok(ent, 'abrir_cotizacion', P);
+    const C = { ...P, conv };
+    const ids = () => V0(proy.presupuesto.items).map((x) => x && (x.id || x.name));
+    const totalAntes = (await ok(ent, 'ver_presupuesto', P)).total;
+    // errores claros
+    assert.match((await llamar(ent, 'proponer_ordenar', { ...P, movimientos: [{ item: 'noHay', capitulo: 'LETREROS' }], motivo: 'x' })).texto, /no hay un ítem noHay/);
+    assert.match((await llamar(ent, 'proponer_ordenar', { ...P, movimientos: [{ item: 'lA', capitulo: 'MOBILIARIO', debajo_de: 'bast' }], motivo: 'x' })).texto, /no está en el capítulo/);
+    assert.match((await llamar(ent, 'proponer_ordenar', { ...P, movimientos: [{ item: 'lA' }], motivo: 'x' })).texto, /indicá capitulo/);
+    assert.equal((await ok(ent, 'proponer_ordenar', { ...P, movimientos: [{ item: 'bast', debajo_de: 'lA' }], motivo: 'x' })).propuesta, null, 'mismo orden: nada que proponer');
+    // la mesa debajo del bastidor, en LETREROS; y LETREROS al inicio
+    const pr = await ok(ent, 'proponer_ordenar', { ...P, movimientos: [{ item: 'itExistente', capitulo: 'LETREROS', debajo_de: 'bast' }, { capitulo: 'LETREROS', debajo_de_capitulo: 'inicio' }], motivo: 'mesa con el bastidor' });
+    assert.ok(pr.propuesta); assert.equal(pr.cambios.length, 2);
+    assert.deepEqual(pr.orden_resultante.map((c) => c.capitulo), ['n 0 LETREROS', 'n 5 MOBILIARIO']);
+    assert.deepEqual(pr.orden_resultante[0].items, ['n 1 «Letrero A»', 'n 2 «Bastidor X»', 'n 3 «Mesa demo»', 'n 4 «Letrero B»']);
+    assert.deepEqual(ids(), ['MOBILIARIO', 'itExistente', 'itApagado', 'capL', 'lA', 'bast', 'lB'], 'proponer no cambia nada');
+    // confirmar: con el sí del dueño posterior
+    const si = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'sí, ordenalo así' });
+    const cf = await ok(ent, 'confirmar_propuesta', { ...C, propuesta: pr.propuesta, confirmacion: si.origen });
+    assert.ok(cf.respaldo);
+    assert.deepEqual(ids(), ['capL', 'lA', 'bast', 'itExistente', 'lB', 'MOBILIARIO', 'itApagado']);
+    assert.equal(proy.presupuesto.items.find((x) => x && x.id === 'itExistente').pu, 750, 'no cambia precios');
+    assert.equal((await ok(ent, 'ver_presupuesto', P)).total, totalAntes, 'el total no cambia');
+    assert.equal(proy.licitaciones.L1.tareas.t1.originIdx, 2, 'la licitación sigue apuntando al bastidor');
+    assert.ok(proy.gantt.items[2] && !proy.gantt.items[5], 'el cronograma también');
+    assert.deepEqual(proy.artes_data[3], { arte: 'mesa' }, 'y las artes');
+    const vp = await ok(ent, 'ver_presupuesto', P);
+    assert.deepEqual(vp.filas.map((f) => [f.n, f.capitulo || f.desc]), [[0, 'LETREROS'], [1, 'Letrero A'], [2, 'Bastidor X'], [3, 'Mesa demo'], [4, 'Letrero B'], [5, 'MOBILIARIO'], [6, 'Opcional demo']], 'n real después de mover');
+    const resp = Object.values(Object.values(ent.almacen.datos.respaldos_agente).pop()).find((x) => /ordenar/.test(x.motivo));
+    assert.equal(JSON.parse(resp.referencias_antes).licitaciones.L1.tareas.t1.originIdx, 5, 'respaldo con las referencias de antes');
+    // si el presupuesto cambia antes de confirmar, no se aplica
+    const pr2 = await ok(ent, 'proponer_ordenar', { ...P, movimientos: [{ item: 'lB', posicion: 'inicio' }], motivo: 'x' });
+    proy.presupuesto.items[1].desc = 'Letrero A editado';
+    const si2 = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'dale' });
+    assert.match((await llamar(ent, 'confirmar_propuesta', { ...C, propuesta: pr2.propuesta, confirmacion: si2.origen })).texto, /cambió/);
+    // borrador: debajo_de un ítem del PRESUPUESTO (las patas debajo del bastidor) → al aplicar entra ahí, no al final
+    const msg = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'agregá patas para el bastidor, 4 piezas' });
+    const ab = await ok(ent, 'armar_borrador', { ...C, operaciones: [
+        { op: 'capitulo', nombre: 'Agregados' },
+        { op: 'item', capitulo: 'Agregados', desc: 'Patas para bastidor X', und: 'pza', cant: 4, cant_origen: msg.origen, debajo_de: 'bast', caracteristicas: [{ texto: 'Patas metálicas' }] },
+        { op: 'fila', item: 'Patas para bastidor X', tipo: 'mat', d: 'MDF 18', clave: 'MDF_18', q: 1, origen_q: msg.origen },
+        { op: 'item', capitulo: 'Agregados', desc: 'Base', und: 'pza', caracteristicas: [{ texto: 'Base de apoyo' }] },
+        { op: 'fila', item: 'Base', tipo: 'mat', d: 'MDF 18', clave: 'MDF_18', q: 1, origen_q: msg.origen },
+        { op: 'item', capitulo: 'Agregados', desc: 'Tapa', und: 'pza', caracteristicas: [{ texto: 'Tapa superior' }], debajo_de: 'Base' },
+        { op: 'fila', item: 'Tapa', tipo: 'mat', d: 'MDF 18', clave: 'MDF_18', q: 1, origen_q: msg.origen },
+    ] });
+    assert.equal(ab.rechazadas.length, 0, JSON.stringify(ab.rechazadas));
+    const bor = await ok(ent, 'ver_borrador', C);
+    assert.deepEqual(bor.capitulos[0].items.map((x) => x.desc), ['Patas para bastidor X', 'Base', 'Tapa']);
+    // mover dentro del borrador: la Tapa al inicio
+    const idTapa = bor.capitulos[0].items[2].id, idBase = bor.capitulos[0].items[1].id, idPatas = bor.capitulos[0].items[0].id;
+    await ok(ent, 'armar_borrador', { ...C, operaciones: [{ op: 'mover', item: idTapa, posicion: 'inicio' }] });
+    assert.deepEqual((await ok(ent, 'ver_borrador', C)).capitulos[0].items.map((x) => x.desc), ['Tapa', 'Patas para bastidor X', 'Base']);
+    assert.match((await llamar(ent, 'armar_borrador', { ...C, operaciones: [{ op: 'mover', item: idTapa }] })).texto + JSON.stringify((await ok(ent, 'armar_borrador', { ...C, operaciones: [{ op: 'mover', item: idTapa }] })).rechazadas), /indicá capitulo/);
+    const sa = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'aplicalo' });
+    const ap = await ok(ent, 'aplicar_al_presupuesto', { ...C, confirmacion: sa.origen });
+    assert.equal(ap.agregados, 3); assert.ok(ap.orden && ap.orden.length, JSON.stringify(ap));
+    const tras = ids();
+    assert.equal(tras[tras.indexOf('bast') + 1], idPatas, 'las patas quedaron justo debajo del bastidor: ' + JSON.stringify(tras));
+    assert.equal(proy.licitaciones.L1.tareas.t1.originIdx, tras.indexOf('bast'), 'la licitación sigue en el bastidor');
+    // Tapa y Base en su capítulo nuevo, en el orden del borrador
+    const fil = (await ok(ent, 'ver_presupuesto', P)).filas.map((f) => f.capitulo || f.desc);
+    assert.deepEqual(fil.slice(fil.indexOf('AGREGADOS')), ['AGREGADOS', 'Tapa', 'Base'], JSON.stringify(fil));
+    // reordenar en el borrador y volver a aplicar: el presupuesto se mueve igual
+    await ok(ent, 'armar_borrador', { ...C, operaciones: [{ op: 'mover', item: idBase, posicion: 'inicio' }] });
+    const sb = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'aplicalo de nuevo' });
+    const ap2 = await ok(ent, 'aplicar_al_presupuesto', { ...C, confirmacion: sb.origen });
+    assert.equal(ap2.agregados, 0);
+    const fil2 = (await ok(ent, 'ver_presupuesto', P)).filas.map((f) => f.capitulo || f.desc);
+    assert.deepEqual(fil2.slice(fil2.indexOf('AGREGADOS')), ['AGREGADOS', 'Base', 'Tapa']);
+    assert.equal(ids()[ids().indexOf('bast') + 1], idPatas);
+});
+
 prueba('propuesta: si el presupuesto cambió desde la propuesta, no se aplica', async () => {
     const ent = crearEntorno();
     const { conv } = await ok(ent, 'abrir_cotizacion', { cid: 'cliDemo', pid: 'proyDemo' });
