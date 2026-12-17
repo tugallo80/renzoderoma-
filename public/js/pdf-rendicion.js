@@ -16,7 +16,7 @@
     var fM = function (n) { return parseFloat(n || 0).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
     var limpio = function (s) { return String(s == null ? '' : s).replace(/[\u{1F000}-\u{1FFFF}]/gu, '').trim(); };
     var fechaBo = function (f) { var p = String(f || '').slice(0, 10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : (f || ''); };
-    var ESTADOS = { entregado: 'Entregado', aprobado: 'Aprobado', pendiente: 'Por aprobar', rechazado: 'Rechazado', anulado: 'Anulado' };
+    var ESTADOS = { entregado: 'Entregado', devuelto: 'Devuelto', aprobado: 'Aprobado', pendiente: 'Por aprobar', rechazado: 'Rechazado', anulado: 'Anulado' };
 
     var seguro = function (t) { return String(t || '').replace(/[^a-zA-Z0-9_\- ]/g, '').trim().replace(/ /g, '_'); };
     function nombreArchivo(e) { return 'Rendicion_' + (seguro(e && e.nombre) || 'Persona') + (e && e.proyecto ? '_' + seguro(e.proyecto).slice(0, 30) : '') + '.pdf'; }
@@ -46,13 +46,14 @@
             startY: y + 4, head: [['CONCEPTO', 'MONTO']],
             body: [
                 ['TOTAL ENTREGADO', fM(t.entregado) + ' Bs'],
-                ['GASTOS APROBADOS', fM(t.gastado_aprobado) + ' Bs'],
+                ['DEVUELTO', fM(t.devuelto || 0) + ' Bs'],
+                ['GASTOS APROBADOS (RENDIDO)', fM(t.gastado_aprobado) + ' Bs'],
                 ['GASTOS POR APROBAR', fM(t.pendiente_de_aprobar) + ' Bs'],
                 [t.saldo_en_mano < 0 ? 'SALDO A FAVOR DE LA PERSONA (se le debe)' : 'SALDO EN MANO (por rendir o devolver)', fM(Math.abs(t.saldo_en_mano)) + ' Bs'],
             ],
             theme: 'grid', headStyles: { fillColor: [0, 122, 255] }, margin: { left: mL, right: mR },
             columnStyles: { 1: { halign: 'right', cellWidth: 45 } },
-            didParseCell: function (d) { if (d.section === 'body' && d.row.index === 3) { d.cell.styles.fontStyle = 'bold'; d.cell.styles.textColor = t.saldo_en_mano < 0 ? [200, 60, 0] : [0, 90, 0]; } },
+            didParseCell: function (d) { if (d.section === 'body' && d.row.index === 4) { d.cell.styles.fontStyle = 'bold'; d.cell.styles.textColor = t.saldo_en_mano < 0 ? [200, 60, 0] : [0, 90, 0]; } },
         });
         y = doc.lastAutoTable.finalY + 10;
 
@@ -65,7 +66,7 @@
                 startY: y + 4, head: [['Fecha', 'Tipo', 'Concepto', 'Proyecto', 'Estado', 'Monto']],
                 body: movs.map(function (m) {
                     var signo = m.tipo === 'deposito' ? '+ ' : '- ';
-                    return [fechaBo(m.fecha), m.tipo === 'deposito' ? 'Entrega' : 'Gasto', limpio(m.concepto) + (m.proveedor ? ' (' + limpio(m.proveedor) + ')' : ''),
+                    return [fechaBo(m.fecha), m.tipo === 'deposito' ? 'Entrega' : m.tipo === 'devolucion' ? 'Devolución' : 'Gasto', limpio(m.concepto) + (m.proveedor ? ' (' + limpio(m.proveedor) + ')' : ''),
                         limpio(m.proyecto || 'General'), ESTADOS[m.estado] || m.estado, signo + fM(m.monto) + ' Bs'];
                 }),
                 theme: 'striped', headStyles: { fillColor: [52, 199, 89] }, styles: { fontSize: 8, overflow: 'linebreak' }, margin: { left: mL, right: mR },

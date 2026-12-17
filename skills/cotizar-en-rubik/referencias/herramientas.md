@@ -205,13 +205,36 @@ Las mismas operaciones de servidor que usan las pantallas: dejan historial (ante
 idempotentes. **Antes de cada cambio, decile al dueño qué vas a hacer y esperá su sí.**
 - **`listar_licitaciones`** `{cid, pid}` o `{texto}` (nombre del trabajador, en todos los proyectos) → trabajador, estado,
   contrato, extras, pagado y saldo de cada licitación.
-- **`ver_licitacion`** `{cid, pid, lid}` → ítems (tareas con su clave, cantidad, precio y subtotal) y extras de una licitación.
+- **`ver_licitacion`** `{cid, pid, lid}` → ítems (tareas con su clave, cantidad, precio y subtotal), extras y pagos (clave,
+  fecha, monto, tipo, medio, nro) de una licitación.
 - **`modificar_licitacion`** `{cid, pid, lid, operacion, idempotencia, registrado_por: {rol, nombre}, …}` → ítems: `agregar_items`
   `{alcance}` (cada renglón puede llevar `detalle`: descripción larga para la ficha del PDF), `cambiar_item` `{tarea, monto, detalle?, item?}` (`item` vincula un trabajo suelto a un ítem del presupuesto para que salga con su ficha de Producción), `quitar_item` `{tarea, motivo}` (el contrato se ajusta por diferencia; sumar trabajo
   como ítem, no como extra); `anular_extra` `{extra, motivo}`;
   `cambiar_monto` (aprobada: precio final; si no, el propuesto), `cambiar_contratista`, `aprobar`, `contra_oferta`,
-  `terminar`, `registrar_pago` (pago, adelanto o descuento por compra; `pagado_con` caja chica, QR…), `anular_pago`,
-  `agregar_extra`, `anular` (con motivo; la copia queda en el historial). No toca `gasto_total`.
+  `terminar`, `registrar_pago` (pago, adelanto o descuento por compra; `pagado_con` caja chica, QR…; `nro` de transacción o
+  comprobante: si ya existe un pago con ese nro no lo repite), `completar_pago` `{pago, nro?, tipo?, pagado_con?, concepto?}`
+  (completa datos de un pago ya cargado), `anular_pago`, `agregar_extra`, `anular` (con motivo; la copia queda en el
+  historial). No toca `gasto_total`. **La licitación es SOLO mano de obra**: la plata para compras va en la rendición.
+
+## Trabajadores: rendición de compras y liquidación
+
+Dos cuentas separadas por trabajador y proyecto: el **contrato de mano de obra** (licitación) y la **rendición de compras**
+(fondos que se le dan para comprar y los gastos que rinde). Todas las escrituras: primero sin `confirmar` → `vista_previa` +
+`firma`; le mostrás eso al dueño, y con su sí repetís con `confirmar: true`, la misma `firma`, `confirmacion` (lo que dijo),
+`registrado_por` e `idempotencia`. El `nro` de comprobante o transacción evita cargar dos veces lo mismo.
+- **`ver_rendicion`** `{worker_id | telefono, cid, pid}` → fondos, devoluciones y gastos (con estado), y saldo
+  "a favor de Rubik" (el trabajador devuelve) o "a favor del trabajador" (Rubik le debe).
+- **`registrar_fondo_rendicion`** `{worker_id, cid, pid, tipo: entrega|devolucion, monto, fecha?, medio?, nro?,
+  nota?, …}` → plata entregada para compras o devuelta por el trabajador.
+- **`registrar_gasto_rendicion`** `{worker_id, cid, pid, monto, concepto, proveedor?, fecha?, factura?, nro?,
+  item?, compra_id?, …}` → gasto rendido; `item` lo vincula a un ítem del presupuesto y `compra_id` a una compra del proyecto
+  (no se cuenta dos veces en el costo). Kay usa estas mismas al recibir un comprobante por WhatsApp.
+- **`ver_liquidacion`** `{worker_id, cid, pid, pdf?, lid?}` → saldo de mano de obra ± saldo de la rendición =
+  **neto a pagar**, con el detalle de las dos cuentas. Con `pdf: true` devuelve el link del PDF para mandarle.
+- **`pagar_liquidacion`** `{worker_id, cid, pid, lid?, monto, fecha?, medio?, nro?, …}` → reparte un pago: una
+  parte cierra la rendición y el resto va como pago de mano de obra.
+- **`pasar_pago_a_rendicion`** `{cid, pid, lid, pago, motivo, …}` → corrige un pago que se cargó en la licitación pero era
+  plata para compras: lo anula ahí (con motivo) y lo carga como fondo de la rendición. El neto no cambia.
 - **`buscar_trabajador`** `{texto}` → `worker_id`, nombre, tipo y especialidad de trabajadores y proveedores de la base
   (ej. una imprenta). Para `crear_licitacion` o `cambiar_contratista`.
 - **`registrar_trabajador`** `{nombre, tipo: graficos|externo|empresa|interno|supervisor, especialidad?, telefono?, actualizar?,

@@ -8,8 +8,8 @@
     <script src="https://unpkg.com/@phosphor-icons/web" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
-    <script src="/js/pdf-liquidacion.js?v=2"></script>
-    <script src="/js/pdf-rendicion.js?v=2"></script>
+    <script src="/js/pdf-liquidacion.js?v=3"></script>
+    <script src="/js/pdf-rendicion.js?v=3"></script>
     
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-auth-compat.js"></script>
@@ -751,7 +751,9 @@
                     pagado += parseFloat(p.monto||0);
                     let docBtn = p.comprobante ? `<button class="btn-nav" style="padding:4px 8px; font-size:10px;" onclick="window.open('${p.comprobante}')"><i class="ph-bold ph-image"></i> Ver Doc</button>` : '';
                     let delBtn = `<button onclick="eliminarPago('${key}','${pagoKey}','${lic.worker_id||''}')" title="Eliminar pago" style="background:rgba(255,59,48,0.12);color:#ff3b30;border:none;border-radius:6px;padding:4px 8px;cursor:pointer;font-size:11px;font-weight:700;"><i class="ph-bold ph-trash"></i></button>`;
-                    pagosHtml += `<div class="pay-row"><span class="p-date">${new Date(p.fecha).toLocaleDateString()} - ${p.nota || 'Abono'}</span><div style="display:flex; align-items:center; gap:8px;"><span class="p-amt">${fMoney(p.monto)} Bs</span>${docBtn}${delBtn}</div></div>`;
+                    const tipoP = p.tipo === 'adelanto' ? ' · anticipo' : p.tipo === 'descuento_rendicion' ? ' · descontado de la rendición' : '';
+                    const aRend = p.tipo === 'descuento_rendicion' ? '' : `<button onclick="RubikRendProy.pasarARendicion('${key}','${pagoKey}')" title="Era plata para compras: pasarlo a la rendición" style="background:rgba(0,122,255,0.1);color:var(--blue);border:none;border-radius:6px;padding:4px 8px;cursor:pointer;font-size:10px;font-weight:800;">→ Rendición</button>`;
+                    pagosHtml += `<div class="pay-row"><span class="p-date">${new Date(String(p.fecha||'').slice(0,10)+'T12:00:00').toLocaleDateString()} - ${p.nota || 'Abono'}${tipoP}${p.nro ? ' · Nro ' + p.nro : ''}</span><div style="display:flex; align-items:center; gap:8px;"><span class="p-amt">${fMoney(p.monto)} Bs</span>${docBtn}${aRend}${delBtn}</div></div>`;
                 });
             }
 
@@ -770,7 +772,9 @@
                     <button class="btn-act b-pay" onclick="abrirModalPago('${key}', '${lic.worker_id}')"><i class="ph-bold ph-currency-circle-dollar"></i> Abonar</button>
                     <button class="btn-act b-pdf" onclick="exportarLiquidacion('${key}')"><i class="ph-bold ph-file-pdf"></i> Liquidación PDF</button>
                 </div>
-                <div style="font-size:11px; font-weight:800; color:var(--gray); text-transform:uppercase; border-top:1px solid var(--border); padding-top:10px;">Historial de Pagos</div>
+                <button class="btn-act b-pay" style="width:100%; margin:-6px 0 12px; background:linear-gradient(135deg,#007aff,#5856d6); color:#fff;" onclick="RubikRendProy.liquidacion('${lic.worker_id || ''}')"><i class="ph-bold ph-scales"></i> Liquidación: mano de obra ± rendición = neto a pagar</button>
+                <div id="liq-${lic.worker_id || ''}"></div>
+                <div style="font-size:11px; font-weight:800; color:var(--gray); text-transform:uppercase; border-top:1px solid var(--border); padding-top:10px;">Mano de obra: anticipos y pagos de trabajo</div>
                 <div class="pay-history" style="margin-top:5px; padding-top:0; border:none;">${pagosHtml || '<div style="color:var(--gray); font-size:11px; font-style:italic;">No hay pagos registrados.</div>'}</div>
                 <div class="rd-bloque" data-wid="${lic.worker_id || ''}"></div>
             </div>`;
@@ -1025,6 +1029,7 @@ JSON REQUERIDO:
     }
 
     firebase.database().ref(`proyectos/${cid}/${pid}/historial_compras`).on('value', snap => {
+        window._comprasProyecto = snap.val() || {};   // para vincular un gasto rendido a una compra (RubikRendProy)
         const cont = document.getElementById('historial-compras-ia'); if(!cont) return;
         cont.innerHTML = '';
         if(snap.exists()) {
@@ -1439,7 +1444,7 @@ window.RubikRendProy = (function () {
     const fm = (n) => (Number(n) || 0).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const cidP = localStorage.getItem('rubik_client_id'), pidP = localStorage.getItem('rubik_current_pid');
-    const EST = { entregado: ['Entregado', 'var(--green)'], aprobado: ['Aprobado', 'var(--green)'], pendiente: ['Por aprobar', 'var(--orange)'], rechazado: ['Rechazado', 'var(--gray)'], anulado: ['Anulado', 'var(--gray)'] };
+    const EST = { entregado: ['Entregado', 'var(--green)'], devuelto: ['Devuelto', 'var(--blue)'], aprobado: ['Aprobado', 'var(--green)'], pendiente: ['Por aprobar', 'var(--orange)'], rechazado: ['Rechazado', 'var(--gray)'], anulado: ['Anulado', 'var(--gray)'] };
     let datos = null, cargando = null, abierto = {};
 
     function cargar() {
@@ -1448,13 +1453,14 @@ window.RubikRendProy = (function () {
         return cargando;
     }
     function bloque(wid, nombre) {
-        const p = (datos && datos.personas[wid]) || { totales: { entregado: 0, gastado_aprobado: 0, pendiente_de_aprobar: 0, saldo_en_mano: 0 }, movimientos: [] };
-        const t = p.totales, ver = abierto[wid];
+        const p = (datos && datos.personas[wid]) || { totales: { entregado: 0, devuelto: 0, gastado_aprobado: 0, pendiente_de_aprobar: 0, saldo_en_mano: 0 }, saldo: { monto: 0, a_favor: null }, movimientos: [] };
+        const t = p.totales, ver = abierto[wid], s = p.saldo || { monto: 0, a_favor: null };
+        const saldoTxt = !s.a_favor ? 'Cerrada (saldo 0)' : s.a_favor === 'rubik' ? 'A favor de Rubik ' + fm(s.monto) : 'A favor del trabajador ' + fm(-s.monto);
         const movs = p.movimientos.map((m) => {
             const [txt, color] = EST[m.estado] || [m.estado, 'var(--gray)'];
             const pend = m.tipo === 'gasto' && m.estado === 'pendiente', fuera = m.estado === 'rechazado' || m.estado === 'anulado';
             return `<div class="pay-row" style="${fuera ? 'opacity:.5;' : ''}align-items:flex-start;">
-                <span class="p-date" style="flex:1;">${esc(m.fecha)} - ${m.tipo === 'deposito' ? 'Entrega' : 'Gasto'}: ${esc(m.concepto)}${m.proveedor ? ' (' + esc(m.proveedor) + ')' : ''} · <b style="color:${color};">${esc(txt)}</b>
+                <span class="p-date" style="flex:1;">${esc(m.fecha)} - ${m.tipo === 'deposito' ? 'Entrega' : m.tipo === 'devolucion' ? 'Devolución' : 'Gasto'}: ${esc(m.concepto)}${m.proveedor ? ' (' + esc(m.proveedor) + ')' : ''}${m.nro ? ' · Nro ' + esc(m.nro) : ''}${m.item && m.item.desc ? ' · Ítem: ' + esc(m.item.desc) : ''}${m.compra_id ? ' · <span title="Ya cuenta en el proyecto como compra">compra vinculada</span>' : ''} · <b style="color:${color};">${esc(txt)}</b>
                     ${m.comprobante ? ` <a href="${esc(m.comprobante)}" target="_blank" style="color:var(--blue);">📎</a>` : ''}
                     ${pend ? `<br><button onclick="RubikRendProy.decidir('${esc(wid)}','${esc(m.id)}',true)" style="margin-top:4px;font-size:10px;background:rgba(52,199,89,.12);color:var(--green);border:1px solid var(--green);padding:3px 8px;border-radius:6px;font-weight:800;cursor:pointer;">Aprobar</button>
                         <button onclick="RubikRendProy.decidir('${esc(wid)}','${esc(m.id)}',false)" style="font-size:10px;background:rgba(255,59,48,.08);color:var(--red);border:1px solid var(--red);padding:3px 8px;border-radius:6px;font-weight:800;cursor:pointer;">Rechazar</button>` : ''}</span>
@@ -1463,16 +1469,17 @@ window.RubikRendProy = (function () {
         }).join('');
         return `<div style="border-top:1px solid var(--border);margin-top:12px;padding-top:10px;">
             <div onclick="RubikRendProy.alternar('${esc(wid)}')" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
-                <div style="font-size:11px;font-weight:800;color:var(--gray);text-transform:uppercase;">Plata para gastos (rendición)${p.pendientes && p.pendientes.length ? ` <span style="color:var(--orange);">· ${p.pendientes.length} por aprobar</span>` : ''}</div>
-                <b style="font-size:12px;color:${t.saldo_en_mano < 0 ? 'var(--red)' : 'var(--text)'};">${t.saldo_en_mano < 0 ? 'Se le debe ' + fm(-t.saldo_en_mano) : 'En mano ' + fm(t.saldo_en_mano)} Bs <i class="ph-bold ph-caret-${ver ? 'up' : 'down'}"></i></b>
+                <div style="font-size:11px;font-weight:800;color:var(--gray);text-transform:uppercase;">Rendición de compras (aparte de la mano de obra)${p.pendientes && p.pendientes.length ? ` <span style="color:var(--orange);">· ${p.pendientes.length} por aprobar</span>` : ''}</div>
+                <b style="font-size:12px;color:${s.a_favor === 'trabajador' ? 'var(--red)' : 'var(--text)'};">${saldoTxt}${s.a_favor ? ' Bs' : ''} <i class="ph-bold ph-caret-${ver ? 'up' : 'down'}"></i></b>
             </div>
             ${ver ? `<div class="bal-grid" style="margin-top:8px;">
-                    <div><div class="b-lbl">Entregado</div><div class="b-val">${fm(t.entregado)}</div></div>
+                    <div><div class="b-lbl">Entregado${t.devuelto ? ' (− devuelto ' + fm(t.devuelto) + ')' : ''}</div><div class="b-val">${fm(t.entregado - (t.devuelto || 0))}</div></div>
                     <div><div class="b-lbl">Rendido</div><div class="b-val" style="color:var(--green)">${fm(t.gastado_aprobado)}</div></div>
                     <div><div class="b-lbl" style="color:var(--orange)">Por aprobar</div><div class="b-val" style="color:var(--orange)">${fm(t.pendiente_de_aprobar)}</div></div></div>
                 <div class="btn-group" style="margin:8px 0;">
                     <button class="btn-act b-pay" onclick="RubikRendProy.form('${esc(wid)}','entregar')"><i class="ph-bold ph-arrow-up-right"></i> Entregar</button>
                     <button class="btn-act b-pdf" onclick="RubikRendProy.form('${esc(wid)}','gasto')"><i class="ph-bold ph-receipt"></i> Cargar gasto</button>
+                    <button class="btn-act b-pdf" onclick="RubikRendProy.form('${esc(wid)}','devolver')"><i class="ph-bold ph-arrow-u-down-left"></i> Devolvió</button>
                     <button class="btn-act b-pdf" onclick="RubikRendProy.pdf('${esc(wid)}')"><i class="ph-bold ph-file-pdf"></i> PDF</button></div>
                 <button class="btn-act b-pay" style="width:100%;margin-bottom:8px;" onclick="RubikOps.linkRendicion('${esc(wid)}', '${esc(cidP)}', '${esc(pidP)}').catch(e => alert(e.message))"><i class="ph-bold ph-link"></i> Mandarle link para rendir (sin app)</button>
                 <div id="rdp-form-${esc(wid)}"></div>
@@ -1500,10 +1507,23 @@ window.RubikRendProy = (function () {
         el.innerHTML = `<div style="background:var(--bg);border-radius:10px;padding:10px;margin-bottom:8px;">
             <div style="display:flex;gap:6px;"><input type="number" step="any" id="rdp-monto-${esc(wid)}" placeholder="Monto Bs" style="flex:1;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);">
                 <input type="date" id="rdp-fecha-${esc(wid)}" value="${hoy}" style="flex:1;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);"></div>
-            <input type="text" id="rdp-concepto-${esc(wid)}" placeholder="${tipo === 'entregar' ? 'Para qué (ej. materiales)' : 'En qué se gastó'}" style="width:100%;box-sizing:border-box;margin-top:6px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);">
-            ${tipo === 'gasto' ? `<input type="text" id="rdp-prov-${esc(wid)}" placeholder="Dónde (proveedor)" style="width:100%;box-sizing:border-box;margin-top:6px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);">` : ''}
+            <input type="text" id="rdp-concepto-${esc(wid)}" placeholder="${tipo === 'entregar' ? 'Para qué (ej. materiales)' : tipo === 'devolver' ? 'Qué devolvió (ej. lo que sobró)' : 'En qué se gastó'}" style="width:100%;box-sizing:border-box;margin-top:6px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);">
+            <div style="display:flex;gap:6px;margin-top:6px;">
+                <input type="text" id="rdp-nro-${esc(wid)}" placeholder="Nro transacción / comprobante" style="flex:1;min-width:0;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);">
+                ${tipo !== 'gasto' ? `<select id="rdp-medio-${esc(wid)}" style="flex:1;min-width:0;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);"><option value="">Medio</option><option value="qr">QR</option><option value="transferencia">Transferencia</option><option value="efectivo">Efectivo</option><option value="otro">Otro</option></select>` : ''}</div>
+            ${tipo === 'gasto' ? `<input type="text" id="rdp-prov-${esc(wid)}" placeholder="Dónde (proveedor)" style="width:100%;box-sizing:border-box;margin-top:6px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);">
+                <select id="rdp-item-${esc(wid)}" style="width:100%;margin-top:6px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);"><option value="">Ítem del presupuesto (opcional)</option>${opcionesItems()}</select>
+                <select id="rdp-compra-${esc(wid)}" style="width:100%;margin-top:6px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);"><option value="">¿Es una compra ya cargada? (opcional)</option>${opcionesCompras()}</select>` : ''}
             <input type="file" id="rdp-foto-${esc(wid)}" accept="image/*,application/pdf" style="margin-top:6px;font-size:12px;">
-            <button class="btn-act b-pay" style="margin-top:8px;width:100%;" onclick="RubikRendProy.guardar('${esc(wid)}','${tipo}')"><i class="ph-bold ph-floppy-disk"></i> Guardar ${tipo === 'entregar' ? 'entrega' : 'gasto'}</button></div>`;
+            <button class="btn-act b-pay" style="margin-top:8px;width:100%;" onclick="RubikRendProy.guardar('${esc(wid)}','${tipo}')"><i class="ph-bold ph-floppy-disk"></i> Guardar ${tipo === 'entregar' ? 'entrega' : tipo === 'devolver' ? 'devolución' : 'gasto'}</button></div>`;
+    }
+    function opcionesItems() {
+        return Object.entries(window.budgetItems || {}).filter(([, it]) => it && it.type !== 'chapter' && it.desc)
+            .map(([n, it]) => `<option value="${esc(it.id || n)}">${esc(String(it.desc).slice(0, 70))}</option>`).join('');
+    }
+    function opcionesCompras() {
+        return Object.entries(window._comprasProyecto || {}).filter(([, c]) => c && !c.anulada)
+            .map(([k, c]) => `<option value="${esc(c.compra_id || k)}">${esc(c.fecha || '')} · ${esc(String(c.proveedor || '').slice(0, 40))} · ${fm(c.total)} Bs</option>`).join('');
     }
     async function guardar(wid, tipo) {
         const v = (k) => { const el = document.getElementById(`rdp-${k}-${wid}`); return el ? el.value.trim() : ''; };
@@ -1512,11 +1532,13 @@ window.RubikRendProy = (function () {
         if (tipo === 'gasto' && !v('concepto')) return alert('Decí en qué se gastó.');
         const f = document.getElementById(`rdp-foto-${wid}`).files[0];
         const foto = f ? await RubikOps.archivoABase64(f) : null;
-        const base = { worker_id: wid, cid: cidP, pid: pidP, monto, fecha: v('fecha') || undefined, concepto: v('concepto') || undefined, foto };
+        const base = { worker_id: wid, cid: cidP, pid: pidP, monto, fecha: v('fecha') || undefined, concepto: v('concepto') || undefined, foto, nro: v('nro') || undefined };
+        let r;
         try {
-            if (tipo === 'entregar') await RubikOps.rendiciones('entregar', base);
-            else await RubikOps.rendiciones('registrar_gasto', Object.assign(base, { proveedor: v('prov') || undefined }));
+            if (tipo !== 'gasto') r = await RubikOps.rendiciones(tipo === 'devolver' ? 'devolver' : 'entregar', Object.assign(base, { medio: v('medio') || undefined }));
+            else r = await RubikOps.rendiciones('registrar_gasto', Object.assign(base, { proveedor: v('prov') || undefined, item: v('item') || undefined, compra_id: v('compra') || undefined }));
         } catch (e) { return alert('No se guardó: ' + e.message); }
+        if (r && r.repetida) alert(r.nota || 'Ese comprobante ya estaba cargado: no se repitió.');
         abierto[wid] = true; await refrescar();
     }
     async function decidir(wid, id, aprobar) {
@@ -1526,7 +1548,7 @@ window.RubikRendProy = (function () {
         await refrescar();
     }
     async function anular(wid, tipo, id) {
-        const motivo = prompt(`Anular esta ${tipo === 'deposito' ? 'entrega' : 'rendición de gasto'} (no se borra). Motivo:`);
+        const motivo = prompt(`Anular esta ${tipo === 'deposito' ? 'entrega' : tipo === 'devolucion' ? 'devolución' : 'rendición de gasto'} (no se borra). Motivo:`);
         if (!motivo) return;
         try { await RubikOps.rendiciones('anular', { worker_id: wid, tipo, id, motivo }); } catch (e) { return alert(e.message); }
         await refrescar();
@@ -1542,7 +1564,67 @@ window.RubikRendProy = (function () {
             doc.save(PdfRendicion.nombreArchivo(estado));
         } catch (e) { alert('No se pudo generar el PDF: ' + e.message); }
     }
-    return { pintar, refrescar, alternar, form, guardar, decidir, anular, pdf };
+    // ── Liquidación: mano de obra ± rendición = neto a pagar (functions/rendiciones/liquidacion.js) ──
+    async function liquidacion(wid) {
+        const el = document.getElementById('liq-' + wid); if (!el) return;
+        if (el.innerHTML) { el.innerHTML = ''; return; }
+        el.innerHTML = '<div style="font-size:12px;color:var(--gray);padding:6px;">Calculando…</div>';
+        let L;
+        try { L = await RubikOps.rendiciones('liquidacion', { worker_id: wid, cid: cidP, pid: pidP }); } catch (e) { el.innerHTML = ''; return alert(e.message); }
+        const r = L.rendicion, neto = L.neto_a_pagar;
+        const hoy = new Date(Date.now() - 4 * 3600e3).toISOString().slice(0, 10);
+        const inp = 'padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);';
+        el.innerHTML = `<div style="background:var(--bg);border-radius:12px;padding:12px;margin-bottom:12px;font-size:12px;">
+            <div style="display:flex;justify-content:space-between;"><span>Saldo de la mano de obra</span><b>${fm(L.mano_de_obra.saldo)} Bs</b></div>
+            <div style="display:flex;justify-content:space-between;margin-top:4px;"><span>Rendición de compras: ${esc(r.texto)}</span><b>${r.saldo > 0 ? '−' : r.saldo < 0 ? '+' : ''} ${fm(Math.abs(r.saldo))} Bs</b></div>
+            <div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:14px;"><b>${neto >= 0 ? 'NETO A PAGAR' : 'LE DEBE A RUBIK'}</b><b style="color:var(--orange);">${fm(Math.abs(neto))} Bs</b></div>
+            ${(L.avisos || []).map((a) => `<div style="color:var(--orange);margin-top:6px;">⚠ ${esc(a)}</div>`).join('')}
+            <div style="font-size:11px;font-weight:800;color:var(--gray);text-transform:uppercase;margin-top:12px;">Pagar (se reparte solo entre las dos cuentas)</div>
+            <div style="display:flex;gap:6px;margin-top:6px;"><input type="number" step="any" id="lq-monto-${esc(wid)}" value="${neto > 0 ? neto : ''}" placeholder="Monto Bs" style="flex:1;min-width:0;${inp}">
+                <input type="date" id="lq-fecha-${esc(wid)}" value="${hoy}" style="flex:1;min-width:0;${inp}"></div>
+            <div style="display:flex;gap:6px;margin-top:6px;"><select id="lq-medio-${esc(wid)}" style="flex:1;min-width:0;${inp}"><option value="qr">QR</option><option value="transferencia">Transferencia</option><option value="efectivo">Efectivo</option><option value="otro">Otro</option></select>
+                <input type="text" id="lq-nro-${esc(wid)}" placeholder="Nro transacción" style="flex:1;min-width:0;${inp}"></div>
+            ${L.mano_de_obra.contratos.length > 1 ? `<select id="lq-lid-${esc(wid)}" style="width:100%;margin-top:6px;${inp}">${L.mano_de_obra.contratos.map((c) => `<option value="${esc(c.lid)}">Contrato saldo ${fm(c.saldo)} Bs</option>`).join('')}</select>` : ''}
+            <input type="file" id="lq-foto-${esc(wid)}" accept="image/*,application/pdf" style="margin-top:6px;font-size:12px;">
+            <div class="btn-group" style="margin-top:8px;"><button class="btn-act b-pay" onclick="RubikRendProy.pagar('${esc(wid)}')"><i class="ph-bold ph-check-circle"></i> Ver reparto y pagar</button>
+                <button class="btn-act b-pdf" onclick="RubikRendProy.pdfLiquidacion('${esc(wid)}')"><i class="ph-bold ph-file-pdf"></i> PDF para mandarle</button></div></div>`;
+    }
+    async function pagar(wid) {
+        const v = (k) => { const e = document.getElementById(`lq-${k}-${wid}`); return e ? e.value.trim() : ''; };
+        const monto = parseFloat(v('monto')) || 0;
+        if (monto <= 0) return alert('Ingresá el monto.');
+        const f = document.getElementById(`lq-foto-${wid}`).files[0];
+        const pedido = { worker_id: wid, cid: cidP, pid: pidP, monto, fecha: v('fecha') || undefined, medio: v('medio') || undefined, nro: v('nro') || undefined, lid: v('lid') || undefined };
+        let pv;
+        try { pv = await RubikOps.rendiciones('pagar_liquidacion', pedido); } catch (e) { return alert(e.message); }
+        if (pv.repetida) return alert(pv.nota);
+        const vp = pv.vista_previa;
+        if (!confirm(`Pago de ${fm(vp.monto)} Bs a ${vp.trabajador}. Se reparte así:\n\n• ${vp.reparto.join('\n• ')}\n\nNeto que queda por pagar: ${fm(vp.despues_neto_a_pagar)} Bs.\n\n¿Confirmás?`)) return;
+        try {
+            const foto = f ? await RubikOps.archivoABase64(f) : null;
+            await RubikOps.rendiciones('pagar_liquidacion', Object.assign({}, pedido, { confirmar: true, firma: pv.firma, foto }));
+        } catch (e) { return alert('No se registró: ' + e.message); }
+        const el = document.getElementById('liq-' + wid); if (el) el.innerHTML = '';
+        await refrescar();
+        if (typeof renderContratos === 'function') renderContratos();
+        liquidacion(wid);
+    }
+    async function pdfLiquidacion(wid) {
+        const lics = Object.entries(window.currentLics || {}).filter(([, l]) => l && l.worker_id === wid && _licActivaRd(l));
+        if (!lics.length) return alert('No tiene contrato de mano de obra en este proyecto: usá el PDF de la rendición.');
+        exportarLiquidacion(lics[0][0]);
+    }
+    const _licActivaRd = (l) => !['anulada', 'rechazado', 'eliminado'].includes(l.estado);
+    async function pasarARendicion(lid, pago) {
+        let pv;
+        try { pv = await RubikOps.rendiciones('pasar_pago_a_rendicion', { cid: cidP, pid: pidP, lid, pago }); } catch (e) { return alert(e.message); }
+        const p = pv.vista_previa.pago;
+        const motivo = prompt(`Pasar el pago del ${p.fecha || ''} de ${fm(p.monto)} Bs («${p.concepto || ''}») a la RENDICIÓN DE COMPRAS.\n${pv.vista_previa.cambio}\nEl neto a pagar no cambia.\n\nMotivo:`, 'Era plata para compras, no mano de obra');
+        if (!motivo) return;
+        try { await RubikOps.rendiciones('pasar_pago_a_rendicion', { cid: cidP, pid: pidP, lid, pago, motivo, confirmar: true, firma: pv.firma }); } catch (e) { return alert('No se pasó: ' + e.message); }
+        await refrescar();
+    }
+    return { pintar, refrescar, alternar, form, guardar, decidir, anular, pdf, liquidacion, pagar, pdfLiquidacion, pasarARendicion };
 })();
 </script>
 </body>

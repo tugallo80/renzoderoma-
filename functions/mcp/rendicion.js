@@ -58,7 +58,7 @@ async function rendicion(al, cid, pid) {
     }
     filas(cajas).forEach(([wid, w]) => filas(w && w.gastos).forEach(([gid, g]) => {
         const del = g.pid ? g.pid === pid : norm(g.proyecto) === nombreN;
-        if (!del || ["pendiente", "rechazado", "anulado"].includes(g.estado)) return;
+        if (!del || g.compra_id || ["pendiente", "rechazado", "anulado"].includes(g.estado)) return;   // con compra_id ya está como compra
         gastos.push({ tipo: "caja_chica", id: gid, fecha: dia(g.fecha), proveedor: g.proveedor || (g.factura && g.factura.razon_social) || null, detalle: g.concepto || null,
             monto: r2(g.monto_total || g.monto), documento: g.factura ? "factura" : "recibo", nro: g.factura ? g.factura.nro || null : null, nit: g.factura ? g.factura.nit || null : null,
             credito_fiscal: !!g.factura, quien: w.nombre || wid, comprobante: url(g.comprobante) || (Array.isArray(g.fotos) ? url(g.fotos[0]) : null) });

@@ -1210,6 +1210,8 @@ HERRAMIENTAS.push(...require("./cobros")({ falla, acotar }));
 HERRAMIENTAS.push(...require("./compras")({ falla, acotar }));
 // ---------- rendición de cuentas e informe final (functions/mcp/rendicion.js) y mover un proyecto de espacio (functions/mcp/espacios.js)
 HERRAMIENTAS.push(...require("./rendicion")({ falla, acotar }));
+// ---------- rendición de compras de un trabajador y su liquidación (functions/mcp/rendicion-trabajador.js)
+HERRAMIENTAS.push(...require("./rendicion-trabajador")({ falla, acotar }));
 HERRAMIENTAS.push(...require("./espacios")({ falla, acotar }));
 // ---------- operar los proyectos (licitaciones…): las mismas operaciones de servidor que las pantallas — functions/mcp/operaciones.js
 HERRAMIENTAS.push(...require("./operaciones")({ falla, acotar }));

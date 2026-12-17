@@ -242,8 +242,8 @@ await prueba('liquidación del caso de Pollo: contrato 3.000 + extra 300, rendic
     const txt = await textoPdf(r.base64);
     assert.match(txt, /EXTRAS \(1\)/); assert.match(txt, /MONTO TOTAL ACORDADO\s+3\.300,00 Bs/);
     assert.match(txt, /SALDO DEL CONTRATO\s+3\.300,00 Bs/);
-    assert.match(txt, /A FAVOR DEL CONTRATISTA \(se le suma\)\s+90,00 Bs/, 'solo la plata de este proyecto (no los 999 de otro)');
-    assert.match(txt, /TOTAL A PAGAR: 3\.390,00 Bs/);
+    assert.match(txt, /A FAVOR DEL TRABAJADOR \(se le suma\)\s+90,00 Bs/, 'solo la plata de este proyecto (no los 999 de otro)');
+    assert.match(txt, /NETO A PAGAR: 3\.390,00 Bs/);
     await paginasPng(r.base64, 'liquidacion-pollo');
 });
 

@@ -33,7 +33,7 @@ await prueba('entrega del dueño, gasto del trabajador por su teléfono (pendien
     const g = ok(await op(al, { accion: 'registrar_gasto', telefono: '+591 70000001', monto: 120, concepto: 'Pintura', proveedor: 'Ferretería X', cid: 'cliA', pid: 'proyA', fecha: '2026-11-03', foto: { datos_base64: JPG } }, POLLO));
     assert.equal(g.estado, 'pendiente'); assert.equal(g.con_comprobante, true); assert.equal(g.nombre, 'Pollo Demo');
     let e = ok(await R.atender(al, { accion: 'estado', worker_id: 'wPollo' }, DUENO));
-    assert.deepEqual(e.totales, { entregado: 500, gastado_aprobado: 30, pendiente_de_aprobar: 120, rechazado: 0, saldo_en_mano: 350 });
+    assert.deepEqual(e.totales, { entregado: 500, devuelto: 0, gastado_aprobado: 30, pendiente_de_aprobar: 120, rechazado: 0, saldo_en_mano: 350 });
     // el pendiente no cuenta como gasto del proyecto hasta aprobarse
     let fin = await F.calcular(crearAlmacenMemoria(al.datos, F.RUTAS), 'cliA', 'proyA');
     assert.equal(fin.gasto.caja_chica, 30); assert.equal(fin.gasto.caja_chica_pendiente, 120);
@@ -80,7 +80,7 @@ await prueba('por proyecto: Compras del proyecto ve solo la plata de ese proyect
     ok(await op(al, { accion: 'entregar', worker_id: 'wJuan', monto: 100 }));   // general, sin proyecto
     const r = ok(await R.atender(al, { accion: 'proyecto', cid: 'cliA', pid: 'proyA' }, DUENO));
     assert.deepEqual(Object.keys(r.personas), ['wPollo'], 'Juan no tiene nada en este proyecto');
-    assert.deepEqual(r.personas.wPollo.totales, { entregado: 500, gastado_aprobado: 30, pendiente_de_aprobar: 0, rechazado: 0, saldo_en_mano: 470 }, 'el viejo "Clavos" va por nombre');
+    assert.deepEqual(r.personas.wPollo.totales, { entregado: 500, devuelto: 0, gastado_aprobado: 30, pendiente_de_aprobar: 0, rechazado: 0, saldo_en_mano: 470 }, 'el viejo "Clavos" va por nombre');
     const e = ok(await R.atender(al, { accion: 'estado', worker_id: 'wPollo', cid: 'cliA', pid: 'proyB' }, DUENO));
     assert.equal(e.proyecto, 'Otro Stand'); assert.deepEqual([e.totales.entregado, e.totales.pendiente_de_aprobar, e.totales.saldo_en_mano], [200, 50, 150]);
     const g = ok(await R.atender(al, { accion: 'estado', worker_id: 'wPollo' }, DUENO));
@@ -173,6 +173,90 @@ await prueba('PDF de rendición (pdf_documento tipo rendicion)', async () => {
     assert.equal(r.nombre, 'Rendicion_Pollo_Demo.pdf');
     assert.ok(Buffer.from(r.base64, 'base64').subarray(0, 5).toString() === '%PDF-');
     assert.ok(al.archivos.has('documentos/rendiciones/wPollo/Rendicion_Pollo_Demo.pdf'));
+});
+
+// ── Rendición de compras vs mano de obra: liquidación (17/12) ──
+const LIQ = require('../../functions/rendiciones/liquidacion.js');
+const IDX = require('../../functions/rendiciones/index.js');
+const conLicitacion = (pagos) => {
+    const d = datos();
+    d.caja_chica = {};
+    d.proyectos.cliA.proyA.presupuesto.items = [{ id: 'it1', desc: 'Stand', cant: 1, pu: 1000 }];
+    d.proyectos.cliA.proyA.historial_compras = { c1: { total: 594, proveedor: 'Ferretería X', fecha: '2026-12-10' } };
+    d.proyectos.cliA.proyA.licitaciones = { L1: { worker_id: 'wPollo', worker_name: 'Pollo Demo', estado: 'aprobado', precio_final: 3000, precio_propuesto: 3000, pagos } };
+    return crearAlmacenMemoria(d, LIQ.RUTAS.concat(D.RUTAS), LIQ.ARCHIVOS.concat(D.ARCHIVOS));
+};
+const opI = (al, b, q = DUENO) => IDX.atender(al, Object.assign({ idempotencia: 'liq-' + (++n) }, b), q);
+
+await prueba('rendición: nro evita duplicados, devolver, gasto vinculado a ítem y compra (no se cuenta dos veces), saldo a favor', async () => {
+    const al = conLicitacion(null);
+    const base = { worker_id: 'wPollo', cid: 'cliA', pid: 'proyA' };
+    ok(await opI(al, { ...base, accion: 'entregar', monto: 800, nro: '476338470', medio: 'qr', fecha: '2026-12-09' }));
+    const rep = ok(await opI(al, { ...base, accion: 'entregar', monto: 800, nro: '476 338 470' }));
+    assert.equal(rep.repetida, true, 'mismo nro → no se repite');
+    ok(await opI(al, { ...base, accion: 'entregar', monto: 500, nro: '476366419' }));
+    const g = ok(await opI(al, { ...base, accion: 'registrar_gasto', monto: 594, concepto: 'Pintura', item: 'it1', compra_id: 'c1' }));
+    assert.equal((await opI(al, { ...base, accion: 'registrar_gasto', monto: 5, concepto: 'x', compra_id: 'noexiste' })).status >= 400, true, 'compra inexistente');
+    ok(await opI(al, { ...base, accion: 'registrar_gasto', monto: 558, concepto: 'Madera' }));
+    let e = ok(await opI(al, { ...base, accion: 'estado' }));
+    assert.equal(e.saldo.monto, 148); assert.equal(e.saldo.a_favor, 'rubik'); assert.match(e.saldo.texto, /a favor de Rubik/i);
+    const mov = e.movimientos.find((m) => m.id === g.id);
+    assert.equal(mov.compra_id, 'c1'); assert.equal(mov.item.id, 'it1');
+    const fin = await F.calcular(crearAlmacenMemoria(al.datos, F.RUTAS), 'cliA', 'proyA');
+    assert.equal(fin.gasto.caja_chica, 558, 'el gasto vinculado a una compra ya está en compras');
+    ok(await opI(al, { ...base, accion: 'devolver', monto: 148, nro: 'dev-0001', medio: 'efectivo' }));
+    e = ok(await opI(al, { ...base, accion: 'estado' }));
+    assert.equal(e.totales.devuelto, 148); assert.equal(e.saldo.monto, 0); assert.equal(e.saldo.a_favor, null);
+});
+
+await prueba('liquidación: mano de obra − rendición a favor de Rubik = neto; pagar descuenta la rendición y el resto va a la mano de obra', async () => {
+    const al = conLicitacion({ p1: { monto: 1000, fecha: '2026-12-09', tipo: 'adelanto', nro: '470307884' } });
+    const base = { worker_id: 'wPollo', cid: 'cliA', pid: 'proyA' };
+    ok(await opI(al, { ...base, accion: 'entregar', monto: 1300 }));
+    ok(await opI(al, { ...base, accion: 'registrar_gasto', monto: 1152, concepto: 'Compras' }));
+    let liq = ok(await opI(al, { ...base, accion: 'liquidacion' }));
+    assert.equal(liq.mano_de_obra.saldo, 2000); assert.equal(liq.rendicion.saldo, 148); assert.equal(liq.neto_a_pagar, 1852);
+    // nro ya cargado en la licitación → no se repite
+    assert.equal(ok(await opI(al, { ...base, accion: 'pagar_liquidacion', monto: 1000, nro: '470307884' })).repetida, true);
+    const v = ok(await opI(al, { ...base, accion: 'pagar_liquidacion', monto: 1852, nro: 'T-99001', medio: 'transferencia' }));
+    assert.ok(v.vista_previa && v.firma); assert.equal(v.vista_previa.reparto.length, 3); assert.equal(v.vista_previa.despues_neto_a_pagar, 0);
+    assert.equal((await opI(al, { ...base, accion: 'pagar_liquidacion', monto: 1852, nro: 'T-99001', confirmar: true, firma: 'mala' })).status, 409);
+    const r = ok(await opI(al, { ...base, accion: 'pagar_liquidacion', monto: 1852, nro: 'T-99001', medio: 'transferencia', confirmar: true, firma: v.firma, idempotencia: 'pago-liq-1' }));
+    assert.equal(r.neto_a_pagar, 0); assert.equal(r.mano_de_obra, 0); assert.match(r.rendicion, /0,00|sin saldo|cerrad/i);
+    const L1 = al.datos.proyectos.cliA.proyA.licitaciones.L1;
+    const tipos = Object.values(L1.pagos).map((x) => x.tipo).sort();
+    assert.deepEqual(tipos, ['adelanto', 'descuento_rendicion', 'pago']);
+    // repetir la confirmación no duplica
+    ok(await opI(al, { ...base, accion: 'pagar_liquidacion', monto: 1852, nro: 'T-99001', medio: 'transferencia', confirmar: true, firma: v.firma, idempotencia: 'pago-liq-1' }));
+    assert.equal(Object.keys(L1.pagos).length, 3);
+});
+
+await prueba('liquidación a favor del trabajador: el pago primero cierra la rendición (reembolso) y el resto a la mano de obra', async () => {
+    const al = conLicitacion(null);
+    const base = { worker_id: 'wPollo', cid: 'cliA', pid: 'proyA' };
+    ok(await opI(al, { ...base, accion: 'entregar', monto: 100 }));
+    ok(await opI(al, { ...base, accion: 'registrar_gasto', monto: 190, concepto: 'Insumos' }));
+    const liq = ok(await opI(al, { ...base, accion: 'liquidacion' }));
+    assert.equal(liq.rendicion.saldo, -90); assert.equal(liq.rendicion.a_favor, 'trabajador'); assert.equal(liq.neto_a_pagar, 3090);
+    const v = ok(await opI(al, { ...base, accion: 'pagar_liquidacion', monto: 500 }));
+    const r = ok(await opI(al, { ...base, accion: 'pagar_liquidacion', monto: 500, confirmar: true, firma: v.firma }));
+    assert.equal(r.neto_a_pagar, 2590); assert.equal(r.mano_de_obra, 2590);
+    assert.deepEqual(r.hechos.map((h) => [h.cuenta, h.monto]), [['rendicion', 90], ['mano_de_obra', 410]]);
+});
+
+await prueba('pasar un pago de la licitación a la rendición: anula el pago (historial), lo carga como entrega con su nro y el neto no cambia', async () => {
+    const al = conLicitacion({ p1: { monto: 1000, fecha: '2026-12-09', tipo: 'adelanto', nro: '470307884' }, p2: { monto: 148, fecha: '2026-12-12', concepto: 'Saldo compras', nro: 'X-148' } });
+    const base = { worker_id: 'wPollo', cid: 'cliA', pid: 'proyA' };
+    const antes = ok(await opI(al, { ...base, accion: 'liquidacion' }));
+    const v = ok(await opI(al, { accion: 'pasar_pago_a_rendicion', cid: 'cliA', pid: 'proyA', lid: 'L1', pago: 'p2', motivo: 'Era saldo de la rendición' }));
+    assert.equal(v.vista_previa.pago.monto, 148);
+    const r = ok(await opI(al, { accion: 'pasar_pago_a_rendicion', cid: 'cliA', pid: 'proyA', lid: 'L1', pago: 'p2', motivo: 'Era saldo de la rendición', confirmar: true, firma: v.firma }));
+    assert.equal(r.neto_a_pagar, antes.neto_a_pagar, 'el neto no cambia');
+    const L1 = al.datos.proyectos.cliA.proyA.licitaciones.L1;
+    assert.deepEqual(Object.keys(L1.pagos), ['p1'], 'el anticipo de mano de obra queda');
+    const dep = al.datos.caja_chica.wPollo.depositos[r.deposito];
+    assert.equal(dep.monto, 148); assert.equal(dep.nro, 'X148'); assert.equal(dep.fecha, '2026-12-12');
+    assert.equal((await opI(al, { accion: 'pasar_pago_a_rendicion', cid: 'cliA', pid: 'proyA', lid: 'L1', pago: 'p2', motivo: 'x' })).status, 404, 'ya pasado');
 });
 
 console.log(`\n${bien}/${total} pruebas OK`);

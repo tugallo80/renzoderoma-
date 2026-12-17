@@ -406,8 +406,8 @@ async function cobros(accion, params) {
 // ── Rendiciones de cuentas (caja chica): el mismo módulo que /api/rendiciones (functions/rendiciones/api.js) ──
 // registrado_por.rol: "dueño" (lo que carga Renzo queda aprobado) o el rol de quien escribe (trabajador: queda pendiente).
 async function rendiciones(accion, params) {
-    const K = require("./rendiciones/api");
-    const { almacenRendiciones } = require("./rendiciones");
+    const { almacenRendiciones, atender } = require("./rendiciones");   // rendición + liquidación (functions/rendiciones/liquidacion.js)
+    const K = { atender };
     const { registrado_por, ...resto } = params || {};
     const rp = registrado_por && typeof registrado_por === "object" ? registrado_por : {};
     const quien = { rol: rp.rol || "trabajador", nombre: rp.nombre || null, telefono: rp.telefono || null, via: "whatsapp" };
@@ -675,12 +675,28 @@ const ACCIONES = {
     },
     rendicion_entregar: {
         soloLectura: false,
-        descripcion: "Registra plata que el dueño le dio a alguien para gastos { idempotencia, worker_id | telefono, monto, fecha?, concepto?, cid?, pid?, medio?: transferencia|qr|efectivo|otro, foto?, registrado_por } → { id, saldo_en_mano }. Con el sí del dueño.",
+        descripcion: "Registra plata que el dueño le dio a alguien para COMPRAS (rendición, no mano de obra) { idempotencia, worker_id | telefono, monto, fecha?, concepto?, cid?, pid?, medio?: transferencia|qr|efectivo|otro, nro? (transacción: si ya está, no se repite), foto?, registrado_por } → { id, saldo_en_mano, saldo }. Con el sí del dueño.",
         ejecutar: (p) => rendiciones("entregar", p),
+    },
+    rendicion_devolver: {
+        soloLectura: false,
+        descripcion: "Registra lo que la persona DEVOLVIÓ de la plata para compras { idempotencia, worker_id | telefono, monto, fecha?, concepto?, cid?, pid?, medio?, nro?, foto?, registrado_por }. Con el sí del dueño.",
+        ejecutar: (p) => rendiciones("devolver", p),
+    },
+    rendicion_liquidacion: {
+        soloLectura: true,
+        descripcion: "LIQUIDACIÓN de un trabajador en un proyecto { worker_id | telefono, cid, pid } → mano de obra (contratos, pagos, saldo) + rendición de compras (entregado, rendido, saldo y a favor de quién) → neto_a_pagar y explicación.",
+        ejecutar: (p) => rendiciones("liquidacion", p),
+    },
+    rendicion_pagar_liquidacion: {
+        soloLectura: false,
+        descripcion: "Paga la liquidación y reparte el pago entre la rendición y la mano de obra { worker_id | telefono, cid, pid, monto, lid?, fecha?, medio?, nro?, foto?, registrado_por }. "
+            + "Primero SIN confirmar → vista_previa y firma; mostrásela al dueño y con su sí repetí con confirmar: true, firma e idempotencia.",
+        ejecutar: (p) => rendiciones("pagar_liquidacion", p),
     },
     rendicion_gasto: {
         soloLectura: false,
-        descripcion: "Registra un gasto rendido con su recibo { idempotencia, worker_id | telefono, monto, concepto, fecha?, cid?, pid?, proveedor?, foto?: {datos_base64}, registrado_por: {rol, nombre, telefono} }. "
+        descripcion: "Registra un gasto rendido con su recibo { idempotencia, worker_id | telefono, monto, concepto, fecha?, cid?, pid?, proveedor?, nro? (de la transacción o comprobante: si ya está, no se repite), item? (id o n del ítem del presupuesto), compra_id? (la compra del proyecto que es este gasto: no se cuenta dos veces), foto?: {datos_base64}, registrado_por: {rol, nombre, telefono} }. "
             + "Si lo manda el trabajador (rol distinto de dueño) queda PENDIENTE hasta que el dueño lo apruebe; si lo carga el dueño, aprobado. Con proyecto, al aprobarse cuenta como gasto del proyecto.",
         ejecutar: (p) => rendiciones("registrar_gasto", p),
     },
@@ -696,7 +712,7 @@ const ACCIONES = {
     },
     rendicion_anular: {
         soloLectura: false,
-        descripcion: "Anula una entrega o un gasto cargado por error (no se borra) { idempotencia, worker_id | telefono, tipo: deposito|gasto, id, motivo, registrado_por }.",
+        descripcion: "Anula una entrega, una devolución o un gasto cargado por error (no se borra) { idempotencia, worker_id | telefono, tipo: deposito|devolucion|gasto, id, motivo, registrado_por }.",
         ejecutar: (p) => rendiciones("anular", p),
     },
     balance_proyecto: {

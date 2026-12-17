@@ -1,6 +1,7 @@
 /**
- * pdf-liquidacion.js — "Liquidación de contrato" de una licitación: monto acordado, pagado (anticipos y pagos), saldo,
- * desglose técnico y comprobantes. UNA sola versión para la pantalla (compras.html del proyecto) y el servidor
+ * pdf-liquidacion.js — "Liquidación" de un trabajador en un proyecto: la cuenta de MANO DE OBRA (licitación: monto
+ * acordado, anticipos y pagos de trabajo, saldo) y la de la RENDICIÓN DE COMPRAS (entregado, devuelto, rendido, saldo y a
+ * favor de quién), cruzadas en el NETO A PAGAR; más el desglose técnico y los comprobantes. UNA sola versión para la pantalla (compras.html del proyecto) y el servidor
  * (functions/documentos, para que Kay se la mande al contratista por WhatsApp).
  * Copia idéntica en functions/pdf/compartido/pdf-liquidacion.js (tools/documentos: "npm run sincronizar").
  *
@@ -38,7 +39,8 @@
         let saldo = totalProp - totalPagado;
         // Rendición de la plata para gastos de este proyecto: lo aprobado que gastó de más se le suma; lo que tiene sin rendir se descuenta
         const rend = ctx.rendicion && ctx.rendicion.movimientos && ctx.rendicion.movimientos.length ? ctx.rendicion.totales : null;
-        const netoRend = rend ? Math.round((rend.gastado_aprobado - rend.entregado) * 100) / 100 : 0;
+        // saldo de la rendición desde el lado del trabajador: + Rubik le debe (gastó más), − él tiene plata de Rubik
+        const netoRend = rend ? Math.round((rend.gastado_aprobado - rend.entregado + (rend.devuelto || 0)) * 100) / 100 : 0;
         const totalAPagar = Math.round((saldo + netoRend) * 100) / 100;
 
         // ══ HOJA 1: ENCABEZADO CON LOGO ══
@@ -46,7 +48,7 @@
         doc.setFillColor(0, 122, 255);
         doc.rect(0, 0, 210, 28, 'F');
         doc.setTextColor(255,255,255); doc.setFont(undefined,'bold'); doc.setFontSize(18);
-        doc.text("LIQUIDACIÓN DE CONTRATO", 105, 12, {align:'center'});
+        doc.text(rend ? "LIQUIDACIÓN DEL TRABAJADOR" : "LIQUIDACIÓN DE CONTRATO", 105, 12, {align:'center'});
         doc.setFontSize(9); doc.setFont(undefined,'normal');
         doc.text(`PROYECTO: ${ctx.proyecto || 'Proyecto'}   |   CONTRATISTA: ${lic.worker_name}   |   ${ctx.fecha}`, 105, 21, {align:'center'});
         // Logo Rubik (LOGO-IA-RUBIK.jpg no tiene espacios en el nombre)
@@ -58,7 +60,7 @@
 
         let y = 35;
         doc.setFontSize(12); doc.setFont(undefined, 'bold');
-        doc.text("1. RESUMEN FINANCIERO DEL TRATO", margin, y);
+        doc.text(rend ? "1. MANO DE OBRA (CONTRATO)" : "1. RESUMEN FINANCIERO DEL TRATO", margin, y);
         doc.autoTable({
             startY: y + 5,
             head: [['CONCEPTO', 'MONTO']],
@@ -77,10 +79,11 @@
         if (pagosArr.length > 0) {
             doc.autoTable({
                 startY: y + 5,
-                head: [['Fecha', 'Concepto', 'Monto']],
+                head: [['Fecha', 'Concepto', 'Nro', 'Monto']],
                 body: pagosArr.map(p => [
-                    new Date(p.fecha+'T12:00:00').toLocaleDateString('es-BO'),
-                    p.nota || 'Abono',
+                    new Date(String(p.fecha||'').slice(0,10)+'T12:00:00').toLocaleDateString('es-BO'),
+                    (p.nota || p.concepto || 'Abono') + (p.tipo === 'adelanto' ? ' (anticipo)' : p.tipo === 'descuento_rendicion' ? ' (descuento de la rendición, sin plata)' : ''),
+                    p.nro || '',
                     fMoney(parseFloat(p.monto||0)) + ' Bs'
                 ]),
                 theme: 'striped', headStyles: { fillColor: [52, 199, 89] }
@@ -107,28 +110,42 @@
         if (rend) {
             if (y > 230) { doc.addPage(); y = 20; }
             doc.setFontSize(12); doc.setFont(undefined, 'bold');
-            doc.text("3. PLATA PARA GASTOS (RENDICIÓN) DE ESTE PROYECTO", margin, y);
+            doc.text("3. RENDICIÓN DE COMPRAS DE ESTE PROYECTO", margin, y);
             doc.autoTable({
                 startY: y + 5, head: [['CONCEPTO', 'MONTO']],
                 body: [
-                    ['ENTREGADO PARA GASTOS', fMoney(rend.entregado) + ' Bs'],
-                    ['GASTOS RENDIDOS Y APROBADOS', fMoney(rend.gastado_aprobado) + ' Bs'],
+                    ['ENTREGADO PARA COMPRAS', fMoney(rend.entregado) + ' Bs'],
+                    ...(rend.devuelto ? [['DEVUELTO', fMoney(rend.devuelto) + ' Bs']] : []),
+                    ['RENDIDO (GASTOS APROBADOS)', fMoney(rend.gastado_aprobado) + ' Bs'],
                     ...(rend.pendiente_de_aprobar ? [['GASTOS POR APROBAR (no se cuentan todavía)', fMoney(rend.pendiente_de_aprobar) + ' Bs']] : []),
-                    [netoRend >= 0 ? 'A FAVOR DEL CONTRATISTA (se le suma)' : 'SIN RENDIR (se le descuenta)', fMoney(Math.abs(netoRend)) + ' Bs'],
+                    [Math.abs(netoRend) < 0.005 ? 'SALDO DE LA RENDICIÓN (cerrada)' : netoRend > 0 ? 'SALDO A FAVOR DEL TRABAJADOR (se le suma)' : 'SALDO A FAVOR DE RUBIK (se le descuenta)', fMoney(Math.abs(netoRend)) + ' Bs'],
                 ],
                 theme: 'grid', headStyles: { fillColor: [52, 199, 89] }
             });
-            y = doc.lastAutoTable.finalY + 12;
+            y = doc.lastAutoTable.finalY + 6;
+            const movs = (ctx.rendicion.movimientos || []).filter(m => m.estado !== 'anulado' && m.estado !== 'rechazado')
+                .slice().sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')));
+            if (movs.length) {
+                doc.autoTable({
+                    startY: y, head: [['Fecha', 'Movimiento', 'Detalle', 'Nro', 'Monto']], styles: { fontSize: 8 },
+                    body: movs.map(m => [m.fecha ? new Date(String(m.fecha).slice(0,10)+'T12:00:00').toLocaleDateString('es-BO') : '-',
+                        m.tipo === 'deposito' ? 'Entrega' : m.tipo === 'devolucion' ? 'Devolución' : (m.estado === 'pendiente' ? 'Gasto (por aprobar)' : 'Gasto'),
+                        String((m.concepto || '') + (m.proveedor ? ' · ' + m.proveedor : '')).slice(0, 70), m.nro || '',
+                        (m.tipo === 'gasto' || m.tipo === 'devolucion' ? '− ' : '+ ') + fMoney(m.monto) + ' Bs']),
+                    theme: 'striped', headStyles: { fillColor: [120, 120, 128] }
+                });
+                y = doc.lastAutoTable.finalY + 12;
+            } else y += 6;
         }
 
         if (y > 250) { doc.addPage(); y = 20; }
         const saldoOk = totalAPagar <= 0.005 && totalAPagar >= -0.005;
         doc.setFontSize(14); doc.setFont(undefined, 'bold');
         doc.setTextColor(...(saldoOk ? [52,199,89] : totalAPagar > 0 ? [255,149,0] : [200,40,40]));
-        doc.text(saldoOk ? '✓ CONTRATO LIQUIDADO' : totalAPagar > 0 ? `TOTAL A PAGAR: ${fMoney(totalAPagar)} Bs` : `SALDO A FAVOR DE RUBIK: ${fMoney(-totalAPagar)} Bs`, margin, y);
+        doc.text(saldoOk ? '✓ LIQUIDADO' : totalAPagar > 0 ? `NETO A PAGAR: ${fMoney(totalAPagar)} Bs` : `SALDO A FAVOR DE RUBIK: ${fMoney(-totalAPagar)} Bs`, margin, y);
         if (rend && netoRend) {
             doc.setFontSize(9); doc.setFont(undefined, 'normal'); doc.setTextColor(100,100,100);
-            doc.text(`Saldo del contrato ${fMoney(saldo)} Bs ${netoRend >= 0 ? '+' : '−'} rendición ${fMoney(Math.abs(netoRend))} Bs`, margin, y + 6);
+            doc.text(`Saldo de la mano de obra ${fMoney(saldo)} Bs ${netoRend >= 0 ? '+' : '−'} saldo de la rendición de compras ${fMoney(Math.abs(netoRend))} Bs`, margin, y + 6);
         }
         doc.setTextColor(0);
 

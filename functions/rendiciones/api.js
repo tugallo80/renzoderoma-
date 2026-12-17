@@ -7,14 +7,22 @@
  *   gastos:    lo que rindió, con foto del recibo. Si lo carga el trabajador (Kay por WhatsApp) queda "pendiente" hasta que el
  *              dueño lo aprueba; si lo carga el dueño, queda "aprobado". Con proyecto (pid) cuenta como gasto del proyecto
  *              al aprobarse (functions/proyectos/finanzas.js).
- *   saldo en mano = entregado − gastos aprobados − gastos pendientes   (lo que le queda; negativo = el dueño le debe)
+ *   devuelto:  lo que devolvió (o se le descontó de la mano de obra al liquidar): /caja_chica/{wid}/devoluciones
+ *   saldo en mano = entregado − devuelto − gastos aprobados − gastos pendientes   (lo que le queda; negativo = el dueño le debe)
+ *   saldo de la cuenta (17/12) = entregado − devuelto − rendido (aprobado): > 0 "a favor de Rubik" (el trabajador devuelve),
+ *              < 0 "a favor del trabajador" (Rubik le debe). Es lo que entra en la liquidación (functions/rendiciones/liquidacion.js)
+ * La rendición es SOLO la plata para compras; la mano de obra va en la licitación. Se cruzan en la liquidación.
  *
  * Operaciones (la persona: worker_id, o telefono si coincide con uno solo en Personal):
  *   estado         {worker_id|telefono, desde?, hasta?, cid?, pid?} → movimientos, totales y saldo (con cid/pid: solo ese proyecto)
  *   resumen        {}                                              → todas las personas con movimientos: saldo y pendientes
  *   proyecto       {cid, pid}                                      → por persona, la plata para gastos de ese proyecto (Compras del proyecto)
- *   entregar       {persona, monto, fecha?, concepto?, cid?, pid?, medio?, foto?}
- *   registrar_gasto {persona, monto, concepto, fecha?, cid?, pid?, proveedor?, foto?}   (via whatsapp del trabajador → pendiente)
+ *   entregar       {persona, monto, fecha?, concepto?, cid?, pid?, medio?, foto?, nro?}
+ *   registrar_gasto {persona, monto, concepto, fecha?, cid?, pid?, proveedor?, foto?, nro?, item?, compra_id?}   (via whatsapp del trabajador → pendiente)
+ *                  item = id o n del ítem del presupuesto; compra_id = la compra del proyecto (historial_compras) que es este gasto:
+ *                  ese gasto ya cuenta en el proyecto como compra, así que no se suma otra vez (finanzas.js)
+ *   devolver       {persona, monto, fecha?, concepto?, cid?, pid?, medio?, foto?, nro?}   (devolución de lo que le sobró)
+ *   nro (de transacción, comprobante o factura): si ya está cargado para esa persona, no se repite (devuelve el que estaba)
  *   aprobar / rechazar {persona, id, motivo?}                      (gastos pendientes)
  *   anular         {persona, tipo: deposito|gasto, id, motivo}
  *   crear_link     {persona, cid?, pid?, dias?}  → link personal a rendir.html (mini app sin login) · revocar_link {id} · links {persona}
@@ -28,6 +36,7 @@ const Avisos = require("../avisos");
 const { falla, r2, texto, numero, fecha, id } = C;
 
 const MEDIOS = ["transferencia", "qr", "efectivo", "otro"];
+function fmBs(n) { return (Number(n) || 0).toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 const NO_CUENTAN = ["rechazado", "anulado"];
 
 const RUTAS = [
@@ -38,6 +47,7 @@ const RUTAS = [
     /^personal$/,
     /^personal\/[^/]+\/(nombre|telefono)$/,
     /^proyectos\/[^/]+\/[^/]+\/nombre$/,
+    /^proyectos\/[^/]+\/[^/]+\/(presupuesto\/items|historial_compras)$/,   // vincular un gasto a un ítem o a una compra del proyecto
     /^clientes\/[^/]+\/(nombre|empresa)$/,
     /^operaciones_idem(\/|$)/,
 ];
@@ -46,6 +56,8 @@ const ARCHIVOS = [/^rendiciones\/[A-Za-z0-9_-]+\/\d{4}-\d{2}\/[A-Za-z0-9_-]+\.(j
 const valores = (o) => Object.entries(o && typeof o === "object" ? o : {}).filter(([, v]) => v && typeof v === "object");
 const soloDigitos = (t) => String(t || "").replace(/\D/g, "");
 const montoDe = (x) => Number(x.monto_total != null ? x.monto_total : x.monto) || 0;
+/** Número de transacción, comprobante o factura (solo letras y números), para no cargar dos veces lo mismo. */
+const nroDe = (x) => String(x == null ? "" : x).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 40) || null;
 const fechaDe = (x) => String(x.fecha || "").slice(0, 10) || (x.timestamp ? new Date(x.timestamp).toISOString().slice(0, 10) : "");
 
 /** worker_id, o el teléfono de quien escribe por WhatsApp (últimos 8 dígitos, como en Bolivia). */
@@ -83,23 +95,39 @@ function calcular(caja, desde, hasta, filtro) {
     const enRango = (f) => (!desde || f >= desde) && (!hasta || f <= hasta);
     const ok = filtro || (() => true);
     const deps = valores(caja && caja.depositos).filter(([, d]) => ok(d)).map(([k, d]) => ({ id: k, tipo: "deposito", fecha: fechaDe(d), monto: r2(montoDe(d)), concepto: d.nota || d.concepto || "Entrega",
-        proyecto: d.proyecto || null, pid: d.pid || null, medio: d.medio || null, comprobante: d.comprobante || null, estado: d.anulado ? "anulado" : "entregado", por: d.registrado_por || null }));
+        proyecto: d.proyecto || null, pid: d.pid || null, medio: d.medio || null, nro: d.nro || null, comprobante: d.comprobante || null, estado: d.anulado ? "anulado" : "entregado", por: d.registrado_por || null,
+        liquidacion: d.liquidacion || undefined }));
+    const dev = valores(caja && caja.devoluciones).filter(([, d]) => ok(d)).map(([k, d]) => ({ id: k, tipo: "devolucion", fecha: fechaDe(d), monto: r2(montoDe(d)), concepto: d.nota || d.concepto || "Devolución",
+        proyecto: d.proyecto || null, pid: d.pid || null, medio: d.medio || null, nro: d.nro || null, comprobante: d.comprobante || null, estado: d.anulado ? "anulado" : "devuelto", por: d.registrado_por || null,
+        liquidacion: d.liquidacion || undefined }));
     const gas = valores(caja && caja.gastos).filter(([, g]) => ok(g)).map(([k, g]) => ({ id: k, tipo: "gasto", fecha: fechaDe(g), monto: r2(montoDe(g)),
         concepto: g.concepto || g.descripcion || g.desc || g.proveedor || "Gasto", proveedor: g.proveedor || null, proyecto: g.proyecto || null, pid: g.pid || null,
-        comprobante: g.comprobante || (Array.isArray(g.fotos) ? g.fotos[0] : null) || null, estado: g.estado || "aprobado", motivo: g.motivo_rechazo || null, por: g.registrado_por || null }));
-    const movs = deps.concat(gas).filter((m) => enRango(m.fecha)).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+        comprobante: g.comprobante || (Array.isArray(g.fotos) ? g.fotos[0] : null) || null, estado: g.estado || "aprobado", motivo: g.motivo_rechazo || null, por: g.registrado_por || null,
+        nro: g.nro || (g.factura && g.factura.nro) || null, item: g.item || undefined, compra_id: g.compra_id || undefined }));
+    const movs = deps.concat(dev, gas).filter((m) => enRango(m.fecha)).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
     const suma = (l) => r2(l.reduce((s, m) => s + m.monto, 0));
     // el saldo es de toda la historia (no del rango): lo que tiene en mano hoy
     const entregado = suma(deps.filter((d) => d.estado !== "anulado"));
+    const devuelto = suma(dev.filter((d) => d.estado !== "anulado"));
     const aprobado = suma(gas.filter((g) => g.estado === "aprobado" || !g.estado));
     const pendiente = suma(gas.filter((g) => g.estado === "pendiente"));
     return {
         movimientos: movs,
-        totales: { entregado, gastado_aprobado: aprobado, pendiente_de_aprobar: pendiente, rechazado: suma(gas.filter((g) => g.estado === "rechazado")),
-            saldo_en_mano: r2(entregado - aprobado - pendiente) },
+        totales: { entregado, devuelto, gastado_aprobado: aprobado, pendiente_de_aprobar: pendiente, rechazado: suma(gas.filter((g) => g.estado === "rechazado")),
+            saldo_en_mano: r2(entregado - devuelto - aprobado - pendiente) },
+        saldo: saldoCuenta(entregado, devuelto, aprobado, pendiente),
         en_rango: { entregado: suma(movs.filter((m) => m.tipo === "deposito" && m.estado !== "anulado")), gastado: suma(movs.filter((m) => m.tipo === "gasto" && !NO_CUENTAN.includes(m.estado))) },
         pendientes: gas.filter((g) => g.estado === "pendiente").map((g) => g.id),
     };
+}
+
+/** Saldo de la cuenta de rendición: entregado − devuelto − rendido (lo aprobado). Los pendientes se avisan aparte. */
+function saldoCuenta(entregado, devuelto, rendido, pendiente) {
+    const monto = r2(entregado - devuelto - rendido);
+    const a_favor = Math.abs(monto) < 0.005 ? null : monto > 0 ? "rubik" : "trabajador";
+    return { monto: Math.abs(monto) < 0.005 ? 0 : monto, a_favor,
+        texto: !a_favor ? "Cuenta cerrada (saldo 0)" : a_favor === "rubik" ? `A favor de Rubik: Bs ${fmBs(monto)} (el trabajador devuelve)` : `A favor del trabajador: Bs ${fmBs(-monto)} (Rubik le debe)`,
+        pendiente_de_aprobar: pendiente || 0 };
 }
 
 /** Movimientos de un proyecto: por pid, o por nombre en los registros viejos sin pid (como finanzas.js). */
@@ -137,27 +165,71 @@ async function proyecto(almacen, b) {
     Object.keys(cajas || {}).filter((k) => C.ID.test(k)).forEach((wid) => {
         const r = calcular(cajas[wid], null, null, filtro);
         if (!r.movimientos.length) return;
-        personas[wid] = { worker_id: wid, nombre: (ps && ps[wid] && ps[wid].nombre) || wid, totales: r.totales, movimientos: r.movimientos, pendientes: r.pendientes };
+        personas[wid] = { worker_id: wid, nombre: (ps && ps[wid] && ps[wid].nombre) || wid, totales: r.totales, saldo: r.saldo, movimientos: r.movimientos, pendientes: r.pendientes };
     });
     return { cid: proy.cid, pid: proy.pid, proyecto: proy.nombre, personas };
 }
 
 // ------------------------------------------------------------------ escritura
-async function entregar(almacen, b, quien) {
+const NODO = { deposito: "depositos", devolucion: "devoluciones", gasto: "gastos" };
+/** Si ya hay un movimiento (no anulado) de esa persona con ese nro, lo devuelve: [tipo, id, mov]. */
+function yaCargado(caja, nro) {
+    if (!nro) return null;
+    for (const [tipo, nodo] of Object.entries(NODO)) {   // el nro de factura NO: se repite entre proveedores
+        const x = valores(caja && caja[nodo]).find(([, m]) => !m.anulado && !NO_CUENTAN.includes(m.estado) && nroDe(m.nro) === nro);
+        if (x) return [tipo, x[0], x[1]];
+    }
+    return null;
+}
+function repetido(p, nro, ya, saldo) {
+    return { ok: true, repetida: true, id: ya[1], tipo: ya[0], worker_id: p.wid, nombre: p.nombre, monto: r2(montoDe(ya[2])), saldo_en_mano: saldo,
+        nota: `Ese comprobante (nro ${nro}) ya estaba cargado como ${ya[0]} del ${fechaDe(ya[2])} por Bs ${fmBs(montoDe(ya[2]))}: no se repitió.` };
+}
+
+/** entregar (Rubik le da plata para compras) y devolver (él devuelve lo que le sobró): la misma forma, distinto nodo. */
+async function movimientoPlata(almacen, b, quien, tipo) {
     const p = await persona(almacen, b);
     const monto = numero(b.monto, "Monto");
     const f = fecha(b.fecha, "Fecha", almacen.ahora());
     const medio = b.medio ? (MEDIOS.includes(b.medio) ? b.medio : falla("Medio inválido (transferencia, qr, efectivo, otro).")) : null;
-    return C.unaVez(almacen, b.idempotencia, async () => {
+    const nro = nroDe(b.nro);
+    const correr = async () => {
+        const caja0 = await almacen.leer(`caja_chica/${p.wid}`);
+        const ya = yaCargado(caja0, nro);
+        if (ya) return repetido(p, nro, ya, calcular(caja0).totales.saldo_en_mano);
         const proy = await proyectoOpcional(almacen, b);
         const k = almacen.nuevaClave();
         const comprobante = b.foto ? await subirFoto(almacen, p.wid, f, k, b.foto) : null;
-        const dep = { monto, fecha: f, nota: texto(b.concepto, 200) || "Entrega para gastos", proyecto: proy ? proy.nombre : null, cid: proy ? proy.cid : null, pid: proy ? proy.pid : null,
-            medio, comprobante, registrado_por: quien, timestamp: almacen.ahora() };
-        await almacen.escribir(`caja_chica/${p.wid}/depositos/${k}`, dep);
-        const e = calcular(await almacen.leer(`caja_chica/${p.wid}`));
-        return { ok: true, id: k, worker_id: p.wid, nombre: p.nombre, monto, saldo_en_mano: e.totales.saldo_en_mano };
-    });
+        const mov = { monto, fecha: f, nota: texto(b.concepto, 200) || (tipo === "deposito" ? "Entrega para gastos" : "Devolución"), proyecto: proy ? proy.nombre : null, cid: proy ? proy.cid : null, pid: proy ? proy.pid : null,
+            medio, nro, comprobante, liquidacion: b.liquidacion || null, registrado_por: quien, timestamp: almacen.ahora() };
+        await almacen.escribir(`caja_chica/${p.wid}/${NODO[tipo]}/${k}`, mov);
+        const e = calcular(await almacen.leer(`caja_chica/${p.wid}`), null, null, proy ? delProyecto(proy.pid, proy.nombre) : null);
+        return { ok: true, id: k, tipo, worker_id: p.wid, nombre: p.nombre, monto, nro, saldo_en_mano: e.totales.saldo_en_mano, saldo: e.saldo };
+    };
+    return b.sin_idempotencia === true ? correr() : C.unaVez(almacen, b.idempotencia, correr);
+}
+const entregar = (almacen, b, quien) => movimientoPlata(almacen, b, quien, "deposito");
+const devolver = (almacen, b, quien) => movimientoPlata(almacen, b, quien, "devolucion");
+
+/** Ítem del presupuesto (id o n) del proyecto → {id, n, desc}. */
+async function itemDelProyecto(almacen, proy, ref) {
+    if (ref == null || ref === "") return null;
+    if (!proy) falla("Para vincular un ítem, pasá el proyecto (cid y pid).");
+    const raw = await almacen.leer(`proyectos/${proy.cid}/${proy.pid}/presupuesto/items`);
+    const items = Array.isArray(raw) ? raw : Object.keys(raw || {}).reduce((a, k) => { a[Number(k)] = raw[k]; return a; }, []);
+    const r = String(ref).trim();
+    const n = items.findIndex((x, i) => x && x.type !== "chapter" && ((x.id && x.id === r) || String(i) === r));
+    if (n < 0) falla(`No hay un ítem ${r} en el presupuesto del proyecto.`);
+    return { id: items[n].id || null, n, desc: texto(items[n].desc, 120) };
+}
+async function compraDelProyecto(almacen, proy, cid) {
+    if (!cid) return null;
+    if (!proy) falla("Para vincular una compra, pasá el proyecto (cid y pid).");
+    const k = id(cid, "Compra");
+    const hist = (await almacen.leer(`proyectos/${proy.cid}/${proy.pid}/historial_compras`)) || {};
+    const c = Object.entries(hist).find(([h, x]) => x && (h === k || x.compra_id === k));
+    if (!c) falla(`No hay una compra ${k} en el proyecto.`);
+    return { compra_id: c[1].compra_id || c[0], total: r2(c[1].total), proveedor: c[1].proveedor || null };
 }
 
 /** Renglones del gasto (mini app del link o la pantalla): {desc, cant, und, pu, monto} como ya los muestra la app del trabajador. */
@@ -181,7 +253,6 @@ function limpiarFactura(f) {
     if (!nit || !nro) falla("Para la factura hacen falta el NIT y el número.");
     return { nit, nro, razon_social: texto(f.razon_social, 120) || null };
 }
-const fmBs = (n) => (Number(n) || 0).toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 async function registrarGasto(almacen, b, quien) {
     const p = await persona(almacen, b);
@@ -193,13 +264,20 @@ async function registrarGasto(almacen, b, quien) {
     const concepto = texto(b.concepto, 200) || (items ? items.map((it) => it.desc).join(", ").slice(0, 200) : "");
     if (!concepto) falla("Falta en qué se gastó (concepto).");
     const f = fecha(b.fecha, "Fecha", almacen.ahora());
+    const nro = nroDe(b.nro);
     // lo que carga el trabajador queda para que el dueño lo apruebe; lo que carga el dueño (app o su WhatsApp) va aprobado
     const esDueno = quien.rol === "dueño";
     return C.unaVez(almacen, b.idempotencia, async () => {
+        const caja0 = await almacen.leer(`caja_chica/${p.wid}`);
+        const ya = yaCargado(caja0, nro);
+        if (ya) return repetido(p, nro, ya, calcular(caja0).totales.saldo_en_mano);
         const proy = await proyectoOpcional(almacen, b);
+        const item = await itemDelProyecto(almacen, proy, b.item);
+        const compra = await compraDelProyecto(almacen, proy, b.compra_id);
         const k = almacen.nuevaClave();
         const comprobante = b.foto ? await subirFoto(almacen, p.wid, f, k, b.foto) : null;
-        const g = { monto, monto_total: monto, fecha: f, concepto, proveedor: texto(b.proveedor, 120) || null, items: items || null, factura,
+        const g = { monto, monto_total: monto, fecha: f, concepto, proveedor: texto(b.proveedor, 120) || (compra && compra.proveedor) || null, items: items || null, factura,
+            nro, item: item || null, compra_id: compra ? compra.compra_id : null,
             proyecto: proy ? proy.nombre : null, cid: proy ? proy.cid : null, pid: proy ? proy.pid : null, comprobante,
             estado: esDueno ? "aprobado" : "pendiente", registrado_por: quien, timestamp: almacen.ahora(),
             ...(esDueno ? { aprobado_por: { por: quien, fecha: almacen.ahora() } } : {}) };
@@ -216,7 +294,9 @@ async function registrarGasto(almacen, b, quien) {
         }
         await almacen.actualizarVarios(m);
         const e = calcular(await almacen.leer(`caja_chica/${p.wid}`));
-        return { ok: true, id: k, worker_id: p.wid, nombre: p.nombre, estado: g.estado, saldo_en_mano: e.totales.saldo_en_mano, con_comprobante: !!comprobante };
+        return { ok: true, id: k, worker_id: p.wid, nombre: p.nombre, estado: g.estado, saldo_en_mano: e.totales.saldo_en_mano, con_comprobante: !!comprobante,
+            nro, item: item || undefined, compra_id: g.compra_id || undefined,
+            nota: compra ? `Vinculado a la compra ${compra.compra_id} (Bs ${fmBs(compra.total)}): ya cuenta en el proyecto como compra, no se suma otra vez.` : undefined };
     }).then(async (r) => { if (r && r.estado === "pendiente" && !r.repetida) r.aviso = await Avisos.empujar(almacen); return r; });
 }
 
@@ -251,7 +331,7 @@ async function decidir(almacen, b, quien, aprobar) {
 
 async function anular(almacen, b, quien) {
     const p = await persona(almacen, b);
-    const tipo = b.tipo === "deposito" ? "depositos" : b.tipo === "gasto" ? "gastos" : falla("tipo: deposito o gasto.");
+    const tipo = NODO[b.tipo] || falla("tipo: deposito, devolucion o gasto.");
     const k = id(b.id, "Movimiento");
     const motivo = texto(b.motivo, 200);
     if (!motivo) falla("Falta el motivo.");
@@ -260,7 +340,7 @@ async function anular(almacen, b, quien) {
         const x = await almacen.leer(ruta);
         if (!x) falla("No existe ese movimiento.", 404);
         const info = { motivo, por: quien, fecha: almacen.ahora() };
-        const m = tipo === "depositos"
+        const m = tipo !== "gastos"
             ? { [`${ruta}/anulado`]: true, [`${ruta}/anulado_info`]: info }
             : { [`${ruta}/estado`]: "anulado", [`${ruta}/anulado_info`]: info };
         if (tipo === "gastos" && x.credito_fiscal) { m[`compras_facturadas/${k}/anulada`] = true; m[`compras_facturadas/${k}/anulada_info`] = info; }
@@ -315,7 +395,7 @@ async function porToken(almacen, token) {
 }
 
 const LECTURA = { estado, resumen, proyecto, links };
-const ESCRITURA = { crear_link: crearLink, revocar_link: revocarLink, entregar, registrar_gasto: registrarGasto, aprobar: (a, b, q) => decidir(a, b, q, true), rechazar: (a, b, q) => decidir(a, b, q, false), anular };
+const ESCRITURA = { crear_link: crearLink, revocar_link: revocarLink, entregar, devolver, registrar_gasto: registrarGasto, aprobar: (a, b, q) => decidir(a, b, q, true), rechazar: (a, b, q) => decidir(a, b, q, false), anular };
 
 function atender(almacen, b, quienCrudo, viaPorDefecto) {
     return C.responder("rendiciones", async () => {
@@ -326,4 +406,4 @@ function atender(almacen, b, quienCrudo, viaPorDefecto) {
     });
 }
 
-module.exports = { atender, calcular, porToken, estado, registrarGasto, hashToken, RUTAS, ARCHIVOS, MEDIOS };
+module.exports = { atender, calcular, porToken, estado, registrarGasto, hashToken, RUTAS, ARCHIVOS, MEDIOS, persona, proyectoOpcional, delProyecto, nroDe, entregar, devolver, fmBs };
