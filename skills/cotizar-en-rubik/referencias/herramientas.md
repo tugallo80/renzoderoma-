@@ -63,7 +63,8 @@ corregí y reintentá; si falta un dato, preguntalo.
   solo con `cota_plano:` o `dueño:`.
 - **`armar_borrador`** `{cid, pid, conv, operaciones[]}` → aplica en orden; devuelve aplicadas, rechazadas (con motivo) y el
   borrador con totales calculados. Operaciones:
-  - `capitulo {nombre}`
+  - `capitulo {nombre, id?}` (con el `id` de un capítulo que ya está en el presupuesto, aunque lo haya creado la app u otra
+    conversación, lo **renombra** al aplicar; no crea otro)
   - `item {capitulo, desc, und?, cant?, cant_origen?, caracteristicas?, condicion?, grupo?, signo?, id?}` — `signo: "negativo"`
     = ítem de **crédito/descuento** que resta al total: el APU se arma en positivo, se aplican los recargos y el pu y el total
     salen negativos (`condicion: "credito"` es lo mismo). Apagado, alternativa o por confirmar: no resta.
@@ -115,9 +116,13 @@ corregí y reintentá; si falta un dato, preguntalo.
   ítem `{item, capitulo?, debajo_de?, arriba_de?, posicion?: inicio|fin}`, capítulo `{capitulo, debajo_de_capitulo |
   "inicio"}`. No cambia nada: devuelve el orden resultante con los n nuevos. Con el sí del dueño → `confirmar_propuesta`.
   Solo cambia el orden (no precios ni ids); licitaciones, cronograma y artes siguen apuntando al mismo ítem.
-- **`proponer_eliminar_items`** `{cid, pid, version_id, items[], motivo, confirmado_ataduras?}` → paso 1 para **borrar**
-  (ej. duplicados): no cambia nada, devuelve la lista exacta (n, nombre, total), los capítulos que quedan vacíos (también se
-  borran) y la propuesta. Si un ítem tiene licitaciones, cronograma, producción o compras, no propone: devuelve esas
+- **`proponer_renombrar_capitulo`** `{cid, pid, capitulo, nombre_nuevo, motivo?, version_id?}` → paso 1 para **renombrar**
+  un capítulo del presupuesto (id, n o nombre actual; ej. "EXTRAS" → "PRE EVENTO DEL 17/12"). Con el sí → `confirmar_propuesta`.
+- **`proponer_eliminar_items`** `{cid, pid, version_id, items[], motivo, con_sus_items?, confirmado_ataduras?}` → paso 1 para
+  **borrar** (ej. duplicados): no cambia nada, devuelve la lista exacta (n, nombre, total), los capítulos que quedan vacíos
+  (también se borran) y la propuesta. `items` acepta también el n o id de un **capítulo**: vacío (`vacio: true` en
+  `ver_presupuesto`) se borra con la confirmación; con ítems devuelve la lista y el dueño decide: borrarlos con él
+  (`con_sus_items: true`) o moverlos antes a otro capítulo (`proponer_ordenar`). Si un ítem tiene licitaciones, cronograma, producción o compras, no propone: devuelve esas
   ataduras; recomendá apagar y solo si el dueño insiste, repetí con `confirmado_ataduras: true`.
 - **`confirmar_eliminacion`** `{cid, pid, conv, propuesta, confirmacion: "dueño:<id>"}` → paso 2: solo con el sí del dueño
   registrado **después**. Respaldo en `/respaldos_agente`; borra dejando el lugar vacío (nada se corre de posición).

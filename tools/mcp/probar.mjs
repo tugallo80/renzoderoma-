@@ -667,6 +667,51 @@ prueba('ordenar: proponer_ordenar → sí del dueño → confirmar_propuesta; mo
     assert.equal(ids()[ids().indexOf('bast') + 1], idPatas);
 });
 
+prueba('capítulos: renombrar uno del presupuesto, borrar uno vacío o con ítems, "vacio" en ver_presupuesto y renombrar desde el borrador', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const proy = ent.almacen.datos.proyectos.cliDemo.proyDemo;
+    proy.presupuesto.items[0].id = 'capMob';
+    proy.presupuesto.items.push({ type: 'chapter', id: 'capExt', name: 'EXTRAS' }, { type: 'chapter', name: 'LETREROS' }, { type: 'item', id: 'lA', desc: 'Letrero A', cant: 1, pu: 100 }, { type: 'chapter', name: 'SIN ID' });
+    const { conv } = await ok(ent, 'abrir_cotizacion', P);
+    const C = { ...P, conv };
+    const vp = await ok(ent, 'ver_presupuesto', P);
+    const caps = vp.filas.filter((f) => f.capitulo);
+    assert.deepEqual(caps.map((c) => [c.n, c.capitulo, c.id || null, !!c.vacio]), [[0, 'MOBILIARIO', 'capMob', false], [3, 'EXTRAS', 'capExt', true], [4, 'LETREROS', null, false], [6, 'SIN ID', null, true]]);
+    // 1. renombrar (por nombre actual) → sí → confirmar_propuesta
+    assert.match((await llamar(ent, 'proponer_renombrar_capitulo', { ...P, capitulo: 'NO EXISTE', nombre_nuevo: 'X' })).texto, /no hay un capítulo/);
+    const pr = await ok(ent, 'proponer_renombrar_capitulo', { ...P, capitulo: 'extras', nombre_nuevo: 'PRE EVENTO DEL 17/12', motivo: 'pedido del dueño' });
+    assert.ok(pr.propuesta); assert.match(pr.cambio, /«EXTRAS» → «PRE EVENTO DEL 17\/12»/);
+    assert.equal(proy.presupuesto.items[3].name, 'EXTRAS', 'proponer no cambia nada');
+    const si = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'sí, renombralo' });
+    const cf = await ok(ent, 'confirmar_propuesta', { ...C, propuesta: pr.propuesta, confirmacion: si.origen });
+    assert.ok(cf.respaldo);
+    assert.equal(proy.presupuesto.items[3].name, 'PRE EVENTO DEL 17/12');
+    assert.equal(proy.presupuesto.items[3].id, 'capExt');
+    // 2a. borrar capítulos vacíos (por n y por id) → confirmar_eliminacion
+    const pe = await ok(ent, 'proponer_eliminar_items', { ...P, version_id: 'v1', items: ['capExt', '6'], motivo: 'capítulos vacíos' });
+    assert.ok(pe.propuesta, JSON.stringify(pe)); assert.equal(pe.eliminar.length, 0); assert.equal(pe.capitulos_vacios.length, 2);
+    const si2 = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'dale, borralos' });
+    const ce = await ok(ent, 'confirmar_eliminacion', { ...C, propuesta: pe.propuesta, confirmacion: si2.origen });
+    assert.equal(ce.capitulos_eliminados, 2); assert.equal(ce.eliminados, 0);
+    assert.ok(proy.presupuesto.items[3] == null && proy.presupuesto.items[6] == null, 'borrados dejando el hueco');
+    assert.equal(proy.presupuesto.items[5].id, 'lA', 'nada se corre');
+    // 2b. capítulo con ítems: pide decidir; con_sus_items los borra junto
+    const pd = await ok(ent, 'proponer_eliminar_items', { ...P, version_id: 'v1', items: ['4'], motivo: 'x' });
+    assert.equal(pd.propuesta, null); assert.ok(pd.requiere_decision);
+    assert.deepEqual(pd.capitulos_con_items[0].items, ['n 5 «Letrero A» (Bs 100)']);
+    const pc = await ok(ent, 'proponer_eliminar_items', { ...P, version_id: 'v1', items: ['4'], con_sus_items: true, motivo: 'ya no va' });
+    assert.ok(pc.propuesta); assert.equal(pc.eliminar.length, 1); assert.deepEqual(pc.capitulos_vacios, ['n 4 «LETREROS»']);
+    // 3. armar_borrador con el id de un capítulo del presupuesto (creado por la app): al aplicar lo renombra, no crea otro
+    const ab = await ok(ent, 'armar_borrador', { ...C, operaciones: [{ op: 'capitulo', id: 'capMob', nombre: 'Muebles' }] });
+    assert.equal(ab.rechazadas.length, 0, JSON.stringify(ab.rechazadas));
+    const sa = await ok(ent, 'registrar_mensaje_del_dueno', { ...C, texto: 'aplicalo' });
+    const ap = await ok(ent, 'aplicar_al_presupuesto', { ...C, confirmacion: sa.origen });
+    assert.deepEqual(ap.capitulos_renombrados, ['«MOBILIARIO» → «MUEBLES»']);
+    assert.equal(proy.presupuesto.items[0].name, 'MUEBLES'); assert.equal(proy.presupuesto.items[0].id, 'capMob');
+    assert.equal(V0(proy.presupuesto.items).filter((x) => x && x.type === 'chapter').length, 2, 'no se creó un capítulo nuevo');
+});
+
 prueba('propuesta: si el presupuesto cambió desde la propuesta, no se aplica', async () => {
     const ent = crearEntorno();
     const { conv } = await ok(ent, 'abrir_cotizacion', { cid: 'cliDemo', pid: 'proyDemo' });

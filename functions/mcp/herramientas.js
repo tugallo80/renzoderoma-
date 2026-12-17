@@ -205,6 +205,27 @@ async function confirmarOrden(almacen, al, e, uid, { prop, ref, ahora, rutaP, RC
         aviso: "Si el dueño tiene el presupuesto abierto en la app, que lo recargue antes de editarlo." };
 }
 
+/** confirmar_propuesta de proponer_renombrar_capitulo: el capítulo sigue igual → respaldo → nombre nuevo. */
+async function confirmarRenombre(almacen, al, e, uid, { prop, ref, ahora, rutaP, RC }) {
+    const base = `proyectos/${e.cid}/${e.pid}`;
+    const rutaItems = `${base}/presupuesto/items`;
+    const crudo = await al.leer(rutaItems);
+    const it = V.comoLista(crudo)[prop.n];
+    if (!it || it.type !== "chapter" || (it.id || null) !== (prop.id || null) || (it.name || "") !== prop.nombre_antes) {
+        await al.actualizar(rutaP, { estado: "vencida", motivo_vencida: "el presupuesto cambió" });
+        falla(`el capítulo n ${prop.n} cambió desde la propuesta: volvé a proponer`);
+    }
+    const dia = new Date(ahora - 4 * 3600 * 1000).toISOString().slice(0, 10);
+    const respaldo = await al.agregar(`respaldos_agente/${dia}`, { ruta: rutaItems, antes: JSON.stringify(crudo), motivo: `confirmar_propuesta ${e.propuesta} (renombrar_capitulo)`, fecha: ahora, uid });
+    await al.actualizar(`${rutaItems}/${prop.n}`, { name: prop.nombre_nuevo });
+    await al.actualizar(rutaP, { estado: "aplicada", aplicada: ahora, confirmacion: `dueño:${ref}`, respaldo: `respaldos_agente/${dia}/${respaldo}` });
+    const texto = `Capítulo «${prop.nombre_antes}» renombrado a «${prop.nombre_nuevo}»${prop.motivo ? ` (${prop.motivo})` : ""}.`;
+    await al.agregar(`${RC}/conversacion/mensajes`, { rol: "aviso", fecha: ahora, texto: `✏️ ${texto}` });
+    await anotarParaLaApp(al, e.cid, e.pid, e.conv, texto);
+    return { ok: true, n: prop.n, capitulo: prop.nombre_nuevo, antes: prop.nombre_antes, respaldo: `respaldos_agente/${dia}/${respaldo}`,
+        aviso: "Si el dueño tiene el presupuesto abierto en la app, que lo recargue antes de editarlo." };
+}
+
 /** Corre una operación de versiones del servidor (functions/proyectos/versiones.js): respaldo, historial e idempotencia. */
 async function operarVersiones(almacen, uid, b) {
     try { return await VER.operar(acotar(almacen, VER.RUTAS), b, { uid, via: "claude" }); }
@@ -337,7 +358,7 @@ const HERRAMIENTAS = [
         def: {
             name: "ver_presupuesto",
             title: "Ver presupuesto",
-            description: "Muestra el presupuesto de un proyecto tal como está en la app: capítulos, ítems (n = posición, id, nombre, cantidad, unidad, PU, total, si está apagado o es del agente) y el total. Si el proyecto tiene versiones, muestra la lista (nombre, estado: borrador/activa/aprobada/archivada, total) y las filas de la versión de trabajo (la aprobada; si no hay, la activa), salvo que pidas otra con \"version\" (su version_id, o \"todas\"). n es siempre la posición real en el presupuesto. Con \"item\" (n o id) trae además el APU de ese ítem (filas mat/mo/eq/sub con su origen) y sus características.",
+            description: "Muestra el presupuesto de un proyecto tal como está en la app: capítulos (n, id; \"vacio\": true si no tienen ítems: se pueden borrar con proponer_eliminar_items), ítems (n = posición, id, nombre, cantidad, unidad, PU, total, si está apagado o es del agente) y el total. Si el proyecto tiene versiones, muestra la lista (nombre, estado: borrador/activa/aprobada/archivada, total) y las filas de la versión de trabajo (la aprobada; si no hay, la activa), salvo que pidas otra con \"version\" (su version_id, o \"todas\"). n es siempre la posición real en el presupuesto. Con \"item\" (n o id) trae además el APU de ese ítem (filas mat/mo/eq/sub con su origen) y sus características.",
             inputSchema: { type: "object", properties: { cid: P_CID, pid: P_PID, item: { type: "string", description: "Opcional: n (posición) o id del ítem para ver su APU." },
                 version: { type: "string", description: "Opcional: version_id a mostrar, o \"todas\". Por defecto, la versión de trabajo." },
                 version_id: { type: "string", description: "Lo mismo que \"version\" (id de la versión a mostrar)." } }, required: ["cid", "pid"] },
@@ -362,9 +383,10 @@ const HERRAMIENTAS = [
                 version: vVer ? { version_id: vidVer, nombre: vVer.nombre, estado: vVer.estado, suma_al_proyecto: vidVer === V.deTrabajo(pres.versiones, todas) } : undefined,
                 versiones: resumenVersiones(pres),
                 impuestos: pres.impuestos ? "IVA 13% + IT 3%" : undefined, entrega: (pres.cond && pres.cond.entrega) || undefined, descuento: pres.descuento || pres.descuento_pct ? { bs: pres.descuento || 0, pct: pres.descuento_pct || 0 } : undefined, filas: [] };
+            const vacios = ORD.capitulosVacios(todas);
             todas.forEach((x, i) => {
                 if (!x || !enVer(i)) return;
-                if (x.type === "chapter") { salida.filas.push({ n: i, capitulo: x.name }); return; }
+                if (x.type === "chapter") { salida.filas.push({ n: i, capitulo: x.name, id: x.id || undefined, vacio: vacios.has(i) || undefined }); return; }
                 const f = { n: i, id: x.id || undefined, desc: x.desc, cant: `${x.cant} ${x.und || ""}`.trim(), pu: r2(x.pu), total: r2((parseFloat(x.pu) || 0) * (parseFloat(x.cant) || 0)) };
                 if (x.activo === false) f.apagado = true;
                 if (f.total < 0) f.credito = true;   // ítem de crédito/descuento: resta al total
@@ -744,7 +766,14 @@ const HERRAMIENTAS = [
             const nItems = items.filter((x) => x.type === "item").length;
             const pendientes = [];
             nb.capitulos.forEach((c) => c.items.forEach((it) => { if (B.supuestosPendientes(it)) pendientes.push(it.desc); }));
-            if (!nItems) falla("no hay ítems listos para aplicar" + (pendientes.length ? ` (con supuestos sin confirmar: ${pendientes.join(", ")}; confirmalos con armar_borrador → confirmar_supuestos)` : ""));
+            // capítulos del borrador con el id de uno que ya está en el presupuesto (de la app u otra conversación): se renombran en su lugar
+            const vidsR = V.vids(todasV), vidR = vid || V.deTrabajo(presV.versiones, todasV);
+            const renombres = nb.capitulos.map((c) => {
+                const n = todasV.findIndex((x, k) => x && x.type === "chapter" && c.id && x.id === c.id && (!presV.versiones || vidsR[k] === vidR));
+                const nombre = String(c.nombre || "").toUpperCase();
+                return n >= 0 && todasV[n].name !== nombre ? { n, id: c.id, antes: todasV[n].name || "", nombre } : null;
+            }).filter(Boolean);
+            if (!nItems && !renombres.length) falla("no hay ítems listos para aplicar" + (pendientes.length ? ` (con supuestos sin confirmar: ${pendientes.join(", ")}; confirmalos con armar_borrador → confirmar_supuestos)` : ""));
             const rutaPres = `proyectos/${e.cid}/${e.pid}/presupuesto`;
             const pres = (await al.leer(rutaPres)) || {};
             const dia = new Date(ahora - 4 * 3600 * 1000).toISOString().slice(0, 10);
@@ -756,6 +785,7 @@ const HERRAMIENTAS = [
             // el orden del borrador (16/12): lo nuevo queda en su lugar (no al final) y lo que se movió en el borrador se
             // mueve igual; licitaciones, cronograma y artes se reubican para seguir apuntando al mismo ítem
             let datos = r.data, cambiosRef = {}, ordenado;
+            renombres.forEach((x) => { const k = datos.findIndex((y) => y && y.type === "chapter" && y.id === x.id); if (k >= 0) datos[k] = Object.assign({}, datos[k], { name: x.nombre }); });
             try {
                 const vidO = vid || V.deTrabajo(presV.versiones, todasV);
                 const movs = ORD.movimientosDelBorrador(nb, datos, vidO, new Set(items.filter((x) => x.type === "item").map((x) => x.id)));
@@ -786,7 +816,8 @@ const HERRAMIENTAS = [
                         siguiente: "Los ítems de la versión anterior siguen sumando al total. Preguntale al dueño si los apaga (el ojo: no se borran) y, si dice que sí, proponer_apagar_items con sus ids → confirmar_propuesta." };
                 }
             }
-            return { ok: true, agregados: r.agregados, actualizados: r.actualizados, total_borrador: nb.total, orden: ordenado, respaldo: `respaldos_agente/${dia}/${respaldo}`, version_anterior: anterior, version: enVersion,
+            return { ok: true, agregados: r.agregados, actualizados: r.actualizados, total_borrador: nb.total, orden: ordenado,
+                capitulos_renombrados: renombres.length ? renombres.map((x) => `«${x.antes}» → «${x.nombre}»`) : undefined, respaldo: `respaldos_agente/${dia}/${respaldo}`, version_anterior: anterior, version: enVersion,
                 no_aplicados_por_supuestos: pendientes.length ? pendientes : undefined,
                 recargos_conservados: r.recargos_conservados.length ? { items: r.recargos_conservados.map((x) => ({ id: x.id, desc: x.desc, recargos: `${x.recargos.cs}/${x.recargos.ind}/${x.recargos.util} % cs/ind/util`, pu: x.pu })),
                     nota: "Estos ítems tenían recargos puestos a mano en la app: se conservaron (el borrador no traía recargos propios para ellos). Contale al dueño. Si quiere cambiarlos: armar_borrador → item con recargos {cs, ind, util, origen: dueño:<id>} y aplicar de nuevo." } : undefined,
@@ -886,9 +917,45 @@ const HERRAMIENTAS = [
     },
     {
         def: {
+            name: "proponer_renombrar_capitulo",
+            title: "Proponer renombrar un capítulo",
+            description: "Paso 1 de 2 para RENOMBRAR un capítulo del presupuesto, lo haya creado la app, otra conversación o esta (ej. \"EXTRAS\" → \"PRE EVENTO DEL 17/12\"). No cambia nada: guarda una PROPUESTA y devuelve su id. Mostrásela al dueño; si dice que sí, registrá su mensaje y llamá confirmar_propuesta. Trabaja sobre la versión de trabajo o version_id. Solo cambia el nombre (no ítems, orden ni precios). Vence en 24 h.",
+            inputSchema: { type: "object", properties: {
+                cid: P_CID, pid: P_PID,
+                version_id: { type: "string", description: "Opcional: versión (de ver_presupuesto → versiones). Por defecto, la de trabajo." },
+                capitulo: { type: "string", description: "id, n o nombre actual del capítulo (de ver_presupuesto)." },
+                nombre_nuevo: { type: "string", maxLength: 120 },
+                motivo: { type: "string", maxLength: 300 },
+            }, required: ["cid", "pid", "capitulo", "nombre_nuevo"] },
+            annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+        },
+        async correr(almacen, uid, e) {
+            await proyecto(almacen, e, false);
+            const al = acotar(almacen, RUTAS.aplicar(e.cid, e.pid));
+            const pres = (await al.leer(`proyectos/${e.cid}/${e.pid}/presupuesto`)) || {};
+            const items = V.comoLista(pres.items);
+            const vid = e.version_id ? String(e.version_id) : V.deTrabajo(pres.versiones, items);
+            const vv = pres.versiones ? V.buscar(pres.versiones, vid, items) : null;
+            if (pres.versiones && !vv) falla(`no existe la versión ${vid} (mirá ver_presupuesto → versiones)`);
+            const nuevo = String(e.nombre_nuevo || "").replace(/\s+/g, " ").trim().slice(0, 120);
+            if (!nuevo) falla("falta nombre_nuevo");
+            let c;
+            try { c = ORD.capitulo(items, vid, e.capitulo, "capitulo"); } catch (err) { if (err instanceof ORD.ErrorOrden) falla(err.message); throw err; }
+            const antes = c.cap.item.name || "";
+            if (antes === nuevo) return { propuesta: null, aviso: `El capítulo ya se llama «${nuevo}».` };
+            const ahora = almacen.ahora();
+            const id = await al.agregar(`proyectos/${e.cid}/${e.pid}/agente/propuestas`, { tipo: "renombrar_capitulo", version_id: vid, n: c.cap.n, id: c.cap.item.id || null, nombre_antes: antes, nombre_nuevo: nuevo,
+                motivo: String(e.motivo || "").slice(0, 300), creada: ahora, vence: ahora + 24 * 3600 * 1000, estado: "pendiente", uid });
+            return { propuesta: id, version: vv ? { version_id: vid, nombre: vv.nombre, estado: vv.estado } : undefined,
+                cambio: `n ${c.cap.n}: «${antes}» → «${nuevo}» (${c.items.length} ítems, no cambian)`,
+                como_confirmar: `Mostrale el cambio al dueño (propuesta ${id}). Si dice que sí, registrá su respuesta con registrar_mensaje_del_dueno y llamá confirmar_propuesta {propuesta: "${id}", confirmacion: "dueño:<id>"}. Nada cambió todavía.` };
+        },
+    },
+    {
+        def: {
             name: "confirmar_propuesta",
             title: "Confirmar una propuesta",
-            description: "Paso 2 de 2: aplica una propuesta (de proponer_apagar_items o proponer_ordenar) SOLO con la confirmación explícita del dueño: su mensaje registrado DESPUÉS de la propuesta (dueño:<id>), que no haya confirmado otra. Verifica que el presupuesto no haya cambiado desde la propuesta, guarda una copia en /respaldos_agente y deja aviso en la conversación. Un solo uso.",
+            description: "Paso 2 de 2: aplica una propuesta (de proponer_apagar_items, proponer_ordenar o proponer_renombrar_capitulo) SOLO con la confirmación explícita del dueño: su mensaje registrado DESPUÉS de la propuesta (dueño:<id>), que no haya confirmado otra. Verifica que el presupuesto no haya cambiado desde la propuesta, guarda una copia en /respaldos_agente y deja aviso en la conversación. Un solo uso.",
             inputSchema: conProyecto({ type: "object", properties: {
                 propuesta: { type: "string", description: "Id de la propuesta." },
                 confirmacion: { type: "string", description: "dueño:<id del mensaje donde el dueño dice que sí>." },
@@ -900,8 +967,9 @@ const HERRAMIENTAS = [
             await proyecto(almacen, e, true);
             const al = acotar(almacen, RUTAS.aplicar(e.cid, e.pid));
             const RC = R.raizConv(e.cid, e.pid, e.conv);
-            const { prop, ref, ahora, rutaP } = await tomarPropuesta(almacen, al, e, ["apagar_items", "prender_items", "ordenar"], "confirmar_eliminacion");
+            const { prop, ref, ahora, rutaP } = await tomarPropuesta(almacen, al, e, ["apagar_items", "prender_items", "ordenar", "renombrar_capitulo"], "confirmar_eliminacion");
             if (prop.tipo === "ordenar") return confirmarOrden(almacen, al, e, uid, { prop, ref, ahora, rutaP, RC });
+            if (prop.tipo === "renombrar_capitulo") return confirmarRenombre(almacen, al, e, uid, { prop, ref, ahora, rutaP, RC });
             const rutaItems = `proyectos/${e.cid}/${e.pid}/presupuesto/items`;
             const crudo = await al.leer(rutaItems);
             const items = V.comoLista(crudo);   // con huecos: n = posición real; al escribir no se corre nada
@@ -928,11 +996,12 @@ const HERRAMIENTAS = [
         def: {
             name: "proponer_eliminar_items",
             title: "Proponer eliminar ítems",
-            description: "Paso 1 de 2 para BORRAR ítems del presupuesto (por ejemplo, ítems duplicados en una versión). No cambia nada: guarda una PROPUESTA con la lista exacta (n, nombre, total) y los capítulos que quedarían vacíos (también se borran), y devuelve su id. Mostrale la lista al dueño; si dice que sí, registrá su mensaje y llamá confirmar_eliminacion. Se borra dejando el lugar vacío: el resto de los ítems NO se corre (las licitaciones y el cronograma apuntan por posición). Si algún ítem tiene licitaciones, cronograma, producción o compras, NO se propone: devuelve esas ataduras; solo si el dueño, avisado de eso, insiste, repetí con confirmado_ataduras: true. Si solo hay que sacarlo del total, mejor proponer_apagar_items (no borra). Vence en 24 h.",
+            description: "Paso 1 de 2 para BORRAR ítems del presupuesto (por ejemplo, ítems duplicados en una versión). No cambia nada: guarda una PROPUESTA con la lista exacta (n, nombre, total) y los capítulos que quedarían vacíos (también se borran), y devuelve su id. Mostrale la lista al dueño; si dice que sí, registrá su mensaje y llamá confirmar_eliminacion. Se borra dejando el lugar vacío: el resto de los ítems NO se corre (las licitaciones y el cronograma apuntan por posición). Si algún ítem tiene licitaciones, cronograma, producción o compras, NO se propone: devuelve esas ataduras; solo si el dueño, avisado de eso, insiste, repetí con confirmado_ataduras: true. Si solo hay que sacarlo del total, mejor proponer_apagar_items (no borra). CAPÍTULOS: pasá su n o id en items; si está vacío se borra; si tiene ítems devuelve la lista y el dueño decide: borrarlos con él (con_sus_items: true) o moverlos antes a otro capítulo (proponer_ordenar). Vence en 24 h.",
             inputSchema: { type: "object", properties: {
                 cid: P_CID, pid: P_PID,
                 version_id: { type: "string", description: "Versión del presupuesto donde están los ítems (de ver_presupuesto → versiones)." },
-                items: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 200, description: "n (posición) o id de cada ítem a borrar (de ver_presupuesto con esa version_id)." },
+                items: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 200, description: "n (posición) o id de cada ítem a borrar (de ver_presupuesto con esa version_id). También puede ser el n o id de un CAPÍTULO: si está vacío se borra; si tiene ítems, devuelve la lista para que el dueño decida." },
+                con_sus_items: { type: "boolean", description: "Solo si el dueño decidió borrar un capítulo JUNTO con sus ítems (si no, movelos antes con proponer_ordenar)." },
                 motivo: { type: "string", maxLength: 300, description: "Ej. \"duplicados al aplicar el borrador\"." },
                 confirmado_ataduras: { type: "boolean", description: "Solo después de mostrarle al dueño las ataduras (licitaciones, cronograma, producción, compras) y que insista en borrar." },
             }, required: ["cid", "pid", "version_id", "items", "motivo"] },
@@ -948,13 +1017,27 @@ const HERRAMIENTAS = [
             const vv = V.buscar(pres.versiones || {}, vid, items);
             if (!vv) falla(`no existe la versión ${vid} (mirá ver_presupuesto → versiones)`);
             const deVer = new Set(V.filas(items, vid).filter((f) => f.item && f.item.type !== "chapter").map((f) => f.n));
-            const ns = [];
+            const ns = [], capsPedidos = [], conItems = [];
             e.items.forEach((ref) => {
                 const k = items.findIndex((x, i) => x && (String(i) === String(ref) || (x.id && x.id === ref)) && deVer.has(i));
-                if (k < 0) falla(`no hay un ítem ${ref} en la versión ${vid}`);
-                if (!ns.includes(k)) ns.push(k);
+                if (k >= 0) { if (!ns.includes(k)) ns.push(k); return; }
+                // un CAPÍTULO (n o id): vacío se borra; con ítems, el dueño decide (borrarlos con él o moverlos antes)
+                const cap = ORD.bloques(items, vid).capitulos.find((c) => String(c.cap.n) === String(ref) || (c.cap.item.id && c.cap.item.id === ref));
+                if (!cap) falla(`no hay un ítem ni un capítulo ${ref} en la versión ${vid}`);
+                if (!capsPedidos.includes(cap.cap.n)) capsPedidos.push(cap.cap.n);
+                if (cap.items.length) {
+                    if (e.con_sus_items === true) cap.items.forEach((f) => { if (!ns.includes(f.n)) ns.push(f.n); });
+                    else conItems.push(cap);
+                }
             });
+            if (conItems.length) {
+                return { propuesta: null, requiere_decision: true,
+                    capitulos_con_items: conItems.map((c) => ({ capitulo: `n ${c.cap.n} «${c.cap.item.name || ""}»`, items: c.items.map((f) => `n ${f.n} «${f.item.desc || ""}» (Bs ${r2((parseFloat(f.item.pu) || 0) * (parseFloat(f.item.cant) || 0))}${f.item.activo === false ? ", apagado" : ""})`) })),
+                    aviso: "Ese capítulo tiene ítems. Preguntale al dueño: ¿se borran junto con el capítulo (repetí con con_sus_items: true) o los movés antes a otro capítulo (proponer_ordenar → confirmar_propuesta, y después borrás el capítulo vacío)? Nada cambió." };
+            }
             const plan = VER.planEliminar(items, ns);
+            capsPedidos.forEach((n) => { if (!plan.capitulos.includes(n)) plan.capitulos.push(n); });
+            plan.capitulos.sort((a, b) => a - b);
             const at = await VER.atadurasItems(acotar(almacen, VER.RUTAS), `proyectos/${e.cid}/${e.pid}`, items, plan.items);
             const filaDe = (n) => ({ n, id: items[n].id || null, desc: items[n].desc || "", total: r2((parseFloat(items[n].pu) || 0) * (parseFloat(items[n].cant) || 0)), apagado: items[n].activo === false || undefined });
             const filas = plan.items.map(filaDe);
@@ -991,10 +1074,11 @@ const HERRAMIENTAS = [
             const al = acotar(almacen, RUTAS.aplicar(e.cid, e.pid));
             const RC = R.raizConv(e.cid, e.pid, e.conv);
             const { prop, ref, ahora, rutaP } = await tomarPropuesta(almacen, al, e, ["eliminar_items"], "confirmar_propuesta");
+            prop.items = Object.values(prop.items || {});   // una propuesta solo de capítulos guarda items vacío (la base no guarda [])
             const base = `proyectos/${e.cid}/${e.pid}`;
             const pres = (await al.leer(`${base}/presupuesto`)) || {};
             const items = V.comoLista(pres.items);
-            const caps = prop.capitulos || [];
+            const caps = Object.values(prop.capitulos || {});
             const distinto = prop.items.filter((x) => { const it = items[x.n]; return !it || (it.desc || "") !== x.desc || (it.id || null) !== x.id; })
                 .concat(caps.filter((c) => { const it = items[c.n]; return !it || it.type !== "chapter" || (it.name || "") !== c.capitulo; }));
             // ataduras nuevas desde la propuesta (una licitación hecha recién): no se borra sin avisar
@@ -1019,7 +1103,7 @@ const HERRAMIENTAS = [
                 await acotar(almacen, VER.RUTAS).escribir(`${base}/presupuesto_total`, VER.totalProyecto(pres, nuevos, deTrabajo || "v1"));
             }
             await al.actualizar(rutaP, { estado: "aplicada", aplicada: ahora, confirmacion: `dueño:${ref}`, respaldo: `respaldos_agente/${dia}/${respaldo}` });
-            const texto = `Eliminados ${prop.items.length} ítems${caps.length ? ` y ${caps.length} capítulos vacíos` : ""} de la versión ${prop.version_id} (${prop.motivo}): ${prop.items.map((x) => `«${x.desc}»`).join(", ")}.`;
+            const texto = `Eliminados ${[prop.items.length ? `${prop.items.length} ítems` : "", caps.length ? `${caps.length} capítulos` : ""].filter(Boolean).join(" y ")} de la versión ${prop.version_id} (${prop.motivo}): ${prop.items.map((x) => `«${x.desc}»`).concat(caps.map((c) => `capítulo «${c.capitulo}»`)).join(", ")}.`;
             await al.agregar(`${RC}/conversacion/mensajes`, { rol: "aviso", fecha: ahora, texto: `🗑 ${texto}` });
             await anotarParaLaApp(al, e.cid, e.pid, e.conv, texto);
             const vv = V.buscar(pres.versiones || {}, prop.version_id, nuevos);
