@@ -388,7 +388,10 @@
                 var nombre = txt(op.nombre, 120);
                 if (!nombre) throw new Error('falta el nombre del capítulo');
                 var c = op.id ? buscarCapitulo(b, op.id) : buscarCapitulo(b, nombre);
-                if (c) c.nombre = nombre; else { c = { id: nuevoId(), nombre: nombre, items: [] }; b.capitulos.push(c); }
+                // id de un capítulo que ya está en el presupuesto (lo creó la app u otra conversación): se trae con ese id,
+                // así al aplicar se RENOMBRA en su lugar y no se crea otro
+                if (!c && op.id && /^-?[A-Za-z0-9_-]{6,40}$/.test(String(op.id))) { c = { id: String(op.id), nombre: nombre, items: [], del_presupuesto: true }; b.capitulos.push(c); }
+                else if (c) c.nombre = nombre; else { c = { id: nuevoId(), nombre: nombre, items: [] }; b.capitulos.push(c); }
                 r.ok = true; r.id = c.id; return;
             }
             case 'item': case 'item_desde_3d': {

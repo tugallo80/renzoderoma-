@@ -217,4 +217,27 @@ function movimientosDelBorrador(borrador, items, vid, aplicados) {
     return movs;
 }
 
-module.exports = { planear, reordenar, vistaPrevia, leerReferencias, cambiosReferencias, movimientosDelBorrador, bloques, ErrorOrden, RUTAS_REF };
+/** Posiciones de los capítulos vacíos: después de ellos, en su versión, no hay ningún ítem antes del próximo capítulo. */
+function capitulosVacios(items) {
+    const vids = V.vids(items);
+    const vacios = new Set();
+    items.forEach((x, i) => {
+        if (!esCap(x)) return;
+        for (let j = i + 1; j < items.length; j++) {
+            const y = items[j];
+            if (!y || vids[j] !== vids[i] || y.type === "hueco") continue;
+            if (esCap(y)) break;
+            return;
+        }
+        vacios.add(i);
+    });
+    return vacios;
+}
+
+/** Capítulo de la versión vid por id, n o nombre → {cap: {n, item}, items: [{n, item}]} (ErrorOrden si no está o es ambiguo). */
+function capitulo(items, vid, ref, que) {
+    const b = bloques(items, vid);
+    return b.capitulos[buscarCap(b, ref, que || "capitulo")];
+}
+
+module.exports = { capitulosVacios, capitulo, planear, reordenar, vistaPrevia, leerReferencias, cambiosReferencias, movimientosDelBorrador, bloques, ErrorOrden, RUTAS_REF };

@@ -222,7 +222,7 @@ const HERRAMIENTAS = [
             name: "armar_borrador",
             description: `Crea o edita el BORRADOR del presupuesto (capítulos → ítems → APU con filas mat/mo/eq/sub). Aplica una lista de operaciones en orden; las válidas quedan y las inválidas vuelven rechazadas con su motivo. Devuelve el borrador resumido con los totales, que CALCULA ESTA HERRAMIENTA (pu del APU con recargos, total del ítem, del capítulo y general): nunca los calcules vos.
 Operaciones (campo "op"):
-- capitulo {nombre, id?}: crea o renombra.
+- capitulo {nombre, id?}: crea o renombra. Con el id de un capítulo que ya está en el presupuesto (ver_presupuesto), lo renombra al aplicar (no crea otro).
 - item_desde_3d {capitulo, adjunto, item3d | piezas[], desc?, caracteristicas?, materiales?: {"p1":"CLAVE_BASE"}, ruta?: "A"|"B", rendimiento?: clave, cant?, cant_origen?}: el algoritmo de Importar 3D arma el APU desde la medición: materiales por unidad (m², ml, planchas, barras…), mano de obra por receta del material (ruta A) o una fila de trato con el oficio (ruta B, referencia para negociar). Si lo repetís sobre el mismo ítem (id), rehace las filas automáticas y conserva las tuyas.
 - condicion (en item e item_desde_3d): "alternativa" (opciones excluyentes que el cliente pide cotizar por separado, ej. ventanas opción 1 y opción 2; grupo: "Ventanas") o "por_confirmar" (renglones que el cliente marca por confirmar). Se cotizan pero NO suman al total; "normal" lo devuelve al total.
 - item {capitulo, desc, und?, cant?, cant_origen?, caracteristicas?, condicion?, grupo?, signo?, nota?, id?}: ítem sin 3D (o para editar desc/cant/características de uno existente con id).
