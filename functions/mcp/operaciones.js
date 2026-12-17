@@ -208,7 +208,7 @@ module.exports = function crear({ falla, acotar }) {
             def: {
                 name: "ver_licitacion",
                 title: "Ver el detalle de una licitación",
-                description: "Una licitación {cid, pid, lid} con sus ítems (tareas: clave, nombre, cantidad, unidad, precio, subtotal) y sus extras (clave, descripción, monto). Usalo antes de cambiar_item, quitar_item o anular_extra.",
+                description: "Una licitación {cid, pid, lid} con sus ítems (tareas: clave, nombre, cantidad, unidad, precio, subtotal), sus extras (clave, descripción, monto) y sus pagos (clave, fecha, monto, tipo, medio, nro, comprobante). Usalo antes de cambiar_item, quitar_item o anular_extra.",
                 inputSchema: { type: "object", properties: { cid: { type: "string" }, pid: { type: "string" }, lid: { type: "string" } }, required: ["cid", "pid", "lid"] },
                 annotations: { readOnlyHint: true },
             },
@@ -220,11 +220,11 @@ module.exports = function crear({ falla, acotar }) {
                 title: "Modificar una licitación",
                 description: "Cambia una licitación con la misma lógica que la pantalla de Licitaciones (copia del trabajador, responsables en el presupuesto, historial antes → después). PEDÍ EL SÍ DEL DUEÑO ANTES, diciendo qué vas a cambiar y los montos. Operaciones: "
                     + "ÍTEMS (lo que el trabajador ve en su propuesta; usá ver_licitacion para las claves): agregar_items {alcance: [{item?: índice del presupuesto, descripcion?, detalle?, cant?, und?, monto}]} (sumar trabajo al contrato COMO ÍTEMS, no como extra) · cambiar_item {tarea, monto, cant?, descripcion?, detalle?, item?} (precio de un ítem por trabajador; detalle = descripción larga para la ficha del PDF; item = vincular un trabajo suelto a un ítem del presupuesto para que salga con su ficha de Producción) · quitar_item {tarea, motivo}; el contrato se ajusta por diferencia · "
-                    + "cambiar_monto {monto, motivo?} (solo el total; si está aprobada cambia el precio final, si no, el propuesto) · cambiar_contratista {worker_id} · aprobar {precio_final?} · contra_oferta {precio} · terminar · registrar_pago {monto, fecha?, concepto?, tipo?: pago|adelanto|descuento_compra, pagado_con?: {medio: transferencia|qr|efectivo|caja_chica|otro, persona?}} · anular_pago {pago, motivo} · "
+                    + "cambiar_monto {monto, motivo?} (solo el total; si está aprobada cambia el precio final, si no, el propuesto) · cambiar_contratista {worker_id} · aprobar {precio_final?} · contra_oferta {precio} · terminar · registrar_pago {monto, fecha?, concepto?, tipo?: pago|adelanto|descuento_compra, pagado_con?: {medio: transferencia|qr|efectivo|caja_chica|otro, persona?}, nro? (transacción: si ya está, no se repite)} — SOLO mano de obra: la plata para compras va en la rendición (registrar_fondo_rendicion) · completar_pago {pago, nro?, tipo?, pagado_con?, concepto?} (corrige datos de un pago, no el monto) · anular_pago {pago, motivo} · "
                     + "agregar_extra {monto, descripcion, fecha?} (algo aparte del alcance, que no va como ítem) · anular_extra {extra, motivo} · anular {motivo} (la quita; la copia queda en el historial). No toca gasto_total.",
                 inputSchema: { type: "object", properties: {
                     cid: { type: "string" }, pid: { type: "string" }, lid: { type: "string", description: "Id de la licitación (de listar_licitaciones)." },
-                    operacion: { type: "string", enum: ["agregar_items", "cambiar_item", "quitar_item", "cambiar_monto", "cambiar_contratista", "aprobar", "contra_oferta", "terminar", "registrar_pago", "anular_pago", "agregar_extra", "anular_extra", "anular"] },
+                    operacion: { type: "string", enum: ["agregar_items", "cambiar_item", "quitar_item", "cambiar_monto", "cambiar_contratista", "aprobar", "contra_oferta", "terminar", "registrar_pago", "completar_pago", "anular_pago", "agregar_extra", "anular_extra", "anular"] },
                     alcance: { type: "array", maxItems: 30, items: { type: "object", properties: { item: { type: "integer", minimum: 0 }, descripcion: { type: "string", maxLength: 200 }, detalle: { type: "string", maxLength: 1500, description: "Descripción larga del trabajo (medidas, materiales, cómo se hace): sale en la ficha del ítem en el PDF." },
                         cant: { type: "number", minimum: 0.0001 }, und: { type: "string", maxLength: 20 }, monto: { type: "number", minimum: 0.01 } }, required: ["monto"] } },
                     tarea: { type: "string", description: "Clave de la tarea (ítem) en la licitación, de ver_licitacion." }, extra: { type: "string", description: "Clave del extra, de ver_licitacion." },
@@ -233,7 +233,8 @@ module.exports = function crear({ falla, acotar }) {
                     monto: { type: "number", minimum: 0.01 }, precio: { type: "number", minimum: 0.01 }, precio_final: { type: "number", minimum: 0.01 },
                     worker_id: { type: "string" }, motivo: { type: "string", maxLength: 300 }, fecha: { type: "string", description: "AAAA-MM-DD" },
                     concepto: { type: "string", maxLength: 200 }, descripcion: { type: "string", maxLength: 300 }, pago: { type: "string" },
-                    tipo: { type: "string", enum: ["pago", "adelanto", "descuento_compra"] },
+                    tipo: { type: "string", enum: ["pago", "adelanto", "descuento_compra", "descuento_rendicion"] },
+                    nro: { type: "string", maxLength: 60, description: "registrar_pago / completar_pago: número de transacción o comprobante." },
                     pagado_con: { type: "object", properties: { medio: { type: "string", enum: ["transferencia", "qr", "efectivo", "caja_chica", "otro"] }, persona: { type: "string", maxLength: 80 } } },
                     idempotencia: IDEM, registrado_por: REGISTRADO_POR,
                 }, required: ["cid", "pid", "lid", "operacion", "idempotencia", "registrado_por"] },

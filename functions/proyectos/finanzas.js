@@ -69,7 +69,7 @@ async function calcular(almacen, cid, pid) {
     const cajaChica = []; let cajaPendiente = 0;
     Object.entries(cajas || {}).forEach(([wid, w]) => valores(w && w.gastos).forEach((g) => {
         const esDelProyecto = g.pid ? g.pid === pid : norm(g.proyecto) === nombreN;
-        if (!esDelProyecto) return;
+        if (!esDelProyecto || g.compra_id) return;   // vinculado a una compra del proyecto: ya cuenta como compra
         const monto = num(g.monto_total || g.monto);
         if (["pendiente", "rechazado", "anulado"].includes(g.estado)) { cajaPendiente += monto; return; }
         cajaChica.push({ wid, monto });

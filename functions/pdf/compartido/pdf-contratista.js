@@ -108,14 +108,14 @@
         // Plata para gastos (rendición) de estos proyectos: lo aprobado de más se suma, lo no rendido se descuenta
         const rends = items.map(it => it.rendicion && it.rendicion.movimientos && it.rendicion.movimientos.length ? { nombre: it.pid_nombre, t: it.rendicion.totales } : null)
             .filter(Boolean).filter((r, k, a) => a.findIndex(x => x.nombre === r.nombre) === k);
-        const netoRend = Math.round(rends.reduce((s, r) => s + r.t.gastado_aprobado - r.t.entregado, 0) * 100) / 100;
+        const netoRend = Math.round(rends.reduce((s, r) => s + (r.t.gastado_aprobado - r.t.entregado + (r.t.devuelto || 0)), 0) * 100) / 100;
         if (rends.length) {
             doc.setFontSize(11); doc.setFont(undefined,'bold');
             doc.text('PLATA PARA GASTOS (RENDICIÓN)', margin, y); y += 4;
             doc.autoTable({
                 startY: y, head: [['Proyecto','Entregado','Rendido','Por aprobar','Saldo (+ a favor)']],
                 body: rends.map(r => [r.nombre, fMoneyCT(r.t.entregado)+' Bs', fMoneyCT(r.t.gastado_aprobado)+' Bs', fMoneyCT(r.t.pendiente_de_aprobar)+' Bs',
-                    (r.t.gastado_aprobado - r.t.entregado >= 0 ? '+' : '−') + fMoneyCT(Math.abs(r.t.gastado_aprobado - r.t.entregado))+' Bs']),
+                    ((r.t.gastado_aprobado - r.t.entregado + (r.t.devuelto || 0)) >= 0 ? '+' : '−') + fMoneyCT(Math.abs((r.t.gastado_aprobado - r.t.entregado + (r.t.devuelto || 0))))+' Bs']),
                 theme:'grid', headStyles:{fillColor:[52,199,89],fontSize:8,halign:'center'}, styles:{fontSize:8},
                 columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'},4:{halign:'right'}}, margin:{left:margin,right:margin}
             });

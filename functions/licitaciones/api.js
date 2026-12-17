@@ -24,8 +24,12 @@
  *   aprobar              {lid, precio_final?}           → estado aprobado (+ responsable en los ítems del presupuesto)
  *   contra_oferta        {lid, precio}
  *   terminar             {lid}
- *   registrar_pago       {lid, monto, fecha?, concepto?, tipo?: pago|adelanto|descuento_compra, foto?, pagado_con?}
+ *   registrar_pago       {lid, monto, fecha?, concepto?, tipo?: pago|adelanto|descuento_compra|descuento_rendicion, foto?, pagado_con?, nro?}
+ *                        nro = número de transacción o comprobante: si ya hay un pago con ese nro, no se repite (devuelve ese)
+ *   completar_pago       {lid, pago, nro?, tipo?, pagado_con?, concepto?} → corrige los datos de un pago (no el monto), con historial
  *   anular_pago          {lid, pago, motivo}
+ * La licitación es SOLO la mano de obra (contrato, anticipos y pagos de trabajo, extras). La plata para compras va en la
+ * rendición (functions/rendiciones) y las dos se cruzan en la liquidación (functions/rendiciones/liquidacion.js).
  *   agregar_extra        {lid, monto, descripcion, fecha?}
  *   anular               {lid, motivo}                  → la quita (de la obra y del trabajador); la copia queda en el historial
  * Versiones del presupuesto (public/js/versiones.js): solo se licitan ítems de la VERSIÓN DE TRABAJO (la aprobada; si no hay,
@@ -41,7 +45,9 @@ const { falla, r2, texto, numero, fecha, id } = C;
 
 const APROBADAS = ["aprobado", "adjudicado", "terminado"];
 const ESTADOS = ["pendiente", "espera_cotizacion", "enviado", "revisado", "contra_oferta", "aprobado", "adjudicado", "terminado", "rechazado", "anulada", "eliminado"];
-const TIPOS_PAGO = ["pago", "adelanto", "descuento_compra"];
+const TIPOS_PAGO = ["pago", "adelanto", "descuento_compra", "descuento_rendicion"];
+/** Número de transacción o comprobante, para no cargar dos veces el mismo pago (solo letras y números). */
+const nroDe = (x) => String(x == null ? "" : x).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 40) || null;
 const MEDIOS = ["transferencia", "qr", "efectivo", "caja_chica", "otro"];
 
 const RUTAS = [
@@ -264,13 +270,19 @@ const OPS = {
         const tipo = TIPOS_PAGO.includes(b.tipo) ? b.tipo : "pago";
         const medio = b.pagado_con && MEDIOS.includes(b.pagado_con.medio) ? b.pagado_con.medio : null;
         const f = fecha(b.fecha, "Fecha", almacen.ahora());
+        const nro = nroDe(b.nro);
+        if (nro) {
+            const ya = Object.entries(l.pagos || {}).find(([, p]) => p && nroDe(p.nro) === nro);
+            if (ya) return { ok: true, repetida: true, lid: b.lid, op: "registrar_pago", pago: ya[0], nota: `Ese pago (nro ${nro}) ya estaba cargado: no se repitió.`, licitacion: resumen(b.lid, l) };
+        }
         const comp = C.leerComprobante(b.foto);
         const pk = almacen.nuevaClave();
         let comprobante = b.comprobante_url && /^https:\/\/firebasestorage\.googleapis\.com\//.test(String(b.comprobante_url)) ? String(b.comprobante_url) : null;
         if (comp) comprobante = await almacen.subirArchivo(`comprobantes/${b.cid}/${b.pid}/${b.lid}/${pk}.${comp.ext}`, comp.buf, comp.mime, { token: crypto.randomUUID() });
         const pago = { monto, fecha: f, concepto: texto(b.concepto, 200) || (tipo === "adelanto" ? "Adelanto" : "Pago"), tipo,
             comprobante: comprobante || null, pagado_con: medio ? { medio, persona: texto(b.pagado_con.persona, 80) || null } : null,
-            wid: l.worker_id || null, registrado_por: quien, timestamp: almacen.ahora() };
+            wid: l.worker_id || null, nro, rendicion: b.rendicion && typeof b.rendicion === "object" ? JSON.parse(JSON.stringify(b.rendicion)) : null,
+            registrado_por: quien, timestamp: almacen.ahora() };
         pago.nota = pago.concepto;   // Tesorería y Compras muestran 'nota'; Licitaciones, 'concepto'
         const m = {};
         m[`${base(b)}/${b.lid}/pagos/${pk}`] = pago;
@@ -282,6 +294,34 @@ const OPS = {
         await almacen.actualizarVarios(m);
         const r = resumen(b.lid, Object.assign({}, l, { pagos: Object.assign({}, l.pagos, { [pk]: pago }) }));
         return { ok: true, lid: b.lid, op: "registrar_pago", pago: pk, comprobante: pago.comprobante, licitacion: r };
+    },
+
+    async completar_pago(almacen, b, quien) {
+        await proyecto(almacen, b);
+        const l = await cargar(almacen, b);
+        const pk = id(b.pago, "Pago");
+        const pago = (l.pagos || {})[pk];
+        if (!pago) falla("No existe ese pago.", 404);
+        const nuevo = {};
+        if (b.nro !== undefined) {
+            nuevo.nro = nroDe(b.nro);
+            const otro = nuevo.nro && Object.entries(l.pagos || {}).find(([k, p]) => k !== pk && p && nroDe(p.nro) === nuevo.nro);
+            if (otro) falla(`El nro ${nuevo.nro} ya está en otro pago (${otro[0]}).`, 409);
+        }
+        if (b.tipo !== undefined) nuevo.tipo = TIPOS_PAGO.includes(b.tipo) ? b.tipo : falla(`Tipo inválido: ${TIPOS_PAGO.join(", ")}.`);
+        if (b.pagado_con !== undefined) nuevo.pagado_con = b.pagado_con && MEDIOS.includes(b.pagado_con.medio) ? { medio: b.pagado_con.medio, persona: texto(b.pagado_con.persona, 80) || null } : falla("Medio inválido.");
+        if (b.concepto !== undefined) { nuevo.concepto = texto(b.concepto, 200) || falla("El concepto no puede quedar vacío."); nuevo.nota = nuevo.concepto; }
+        const cambios = Object.keys(nuevo).filter((k) => JSON.stringify(pago[k] == null ? null : pago[k]) !== JSON.stringify(nuevo[k]));
+        if (!cambios.length) return { ok: true, lid: b.lid, op: "completar_pago", pago: pk, sin_cambios: true };
+        const m = {};
+        const esp = await espejo(almacen, l.worker_id, b.lid);
+        [`${base(b)}/${b.lid}/pagos/${pk}`, esp ? `${esp}/pagos/${pk}` : null].filter(Boolean).forEach((r) => cambios.forEach((k) => { m[`${r}/${k}`] = nuevo[k]; }));
+        const antes = {}; cambios.forEach((k) => { antes[k] = pago[k] == null ? null : pago[k]; });
+        const [hk, hv] = C.entradaHistorial(almacen, b.cid, b.pid, { area: "licitaciones", ref: b.lid, op: "completar_pago", antes: { pago: pk, ...antes },
+            despues: { pago: pk, ...Object.fromEntries(cambios.map((k) => [k, nuevo[k]])) }, motivo: texto(b.motivo, 300) || null, quien });
+        m[hk] = hv;
+        await almacen.actualizarVarios(m);
+        return { ok: true, lid: b.lid, op: "completar_pago", pago: pk, cambiado: cambios };
     },
 
     async anular_pago(almacen, b, quien) {
@@ -449,8 +489,16 @@ OPS.ver = async function (almacen, b) {
     return { proyecto: nombre, licitacion: resumen(b.lid, l),
         tareas: Object.entries(l.tareas || {}).filter(([, t]) => t && typeof t === "object").map(([k, t]) => ({ tarea: k, nombre: t.task_name || t.desc || "", cant: r2(t.cant), und: t.und || "",
             pu: r2(t.pu), subtotal: r2(t.subtotal), item: t.originIdx != null ? Number(t.originIdx) : null, detalle: t.feat || "" })),
-        extras: Object.entries(l.extras || {}).filter(([, x]) => x && typeof x === "object").map(([k, x]) => ({ extra: k, descripcion: x.descripcion || "", monto: r2(x.monto), fecha: x.fecha || null })) };
+        extras: Object.entries(l.extras || {}).filter(([, x]) => x && typeof x === "object").map(([k, x]) => ({ extra: k, descripcion: x.descripcion || "", monto: r2(x.monto), fecha: x.fecha || null })),
+        pagos: pagosDe(l) };
 };
+/** Pagos de una licitación (para ver y para la liquidación): clave, fecha, monto, tipo, concepto, medio, nro, comprobante. */
+function pagosDe(l) {
+    return Object.entries(l.pagos || {}).filter(([, p]) => p && typeof p === "object")
+        .map(([k, p]) => ({ pago: k, fecha: p.fecha || null, monto: r2(p.monto), tipo: p.tipo || "pago", concepto: p.concepto || p.nota || null,
+            medio: (p.pagado_con && p.pagado_con.medio) || null, nro: p.nro || null, comprobante: p.comprobante || null, rendicion: p.rendicion || undefined }))
+        .sort((a, z) => String(a.fecha || "").localeCompare(String(z.fecha || "")));
+}
 
 /** Cambia las tareas de una licitación y ajusta el contrato POR DIFERENCIA (si había un precio negociado distinto de la suma, se respeta). */
 async function cambiarTareas(almacen, b, quien, l, op, cambios, motivo) {
@@ -586,4 +634,4 @@ async function atender(almacen, cuerpo, quienCrudo) {
     });
 }
 
-module.exports = { atender, RUTAS, ARCHIVOS, OPS, LECTURA, APROBADAS };
+module.exports = { atender, RUTAS, ARCHIVOS, OPS, LECTURA, APROBADAS, resumen, pagosDe, nroDe, TIPOS_PAGO };

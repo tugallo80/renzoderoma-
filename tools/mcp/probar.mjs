@@ -1252,6 +1252,33 @@ prueba('licitaciones por el conector: listar buscando al trabajador y modificar_
     assert.equal(Object.keys(D.proyectos.cliDemo.proyDemo.historial_operaciones).length, 1);
 });
 
+prueba('rendición y liquidación por el conector: vista previa → confirmar con firma, nro sin duplicar, pasar pago a rendición', async () => {
+    const ent = crearEntorno();
+    const D = ent.almacen.datos;
+    D.personal = { wPollo: { nombre: 'Pollo Demo' } };
+    D.proyectos.cliDemo.proyDemo.licitaciones = { LP: { worker_id: 'wPollo', worker_name: 'Pollo Demo', estado: 'aprobado', precio_final: 3000, precio_propuesto: 3000,
+        pagos: { p1: { monto: 1000, tipo: 'adelanto', nro: '470307884', fecha: '2026-12-09' }, p2: { monto: 148, fecha: '2026-12-12' } } } };
+    const RP = { rol: 'dueño', nombre: 'Renzo' };
+    const B = { worker_id: 'wPollo', cid: 'cliDemo', pid: 'proyDemo' };
+    const v = await ok(ent, 'registrar_fondo_rendicion', { ...B, tipo: 'entrega', monto: 800, nro: '476338470', medio: 'qr', idempotencia: 'wamid.f1', registrado_por: RP });
+    assert.ok(v.vista_previa && v.firma); assert.equal(D.caja_chica, undefined, 'la vista previa no escribe');
+    assert.ok((await llamar(ent, 'registrar_fondo_rendicion', { ...B, tipo: 'entrega', monto: 800, nro: '476338470', medio: 'qr', confirmar: true, firma: v.firma, idempotencia: 'wamid.f1', registrado_por: RP })).error, 'sin confirmacion no');
+    await ok(ent, 'registrar_fondo_rendicion', { ...B, tipo: 'entrega', monto: 800, nro: '476338470', medio: 'qr', confirmar: true, firma: v.firma, confirmacion: 'sí', idempotencia: 'wamid.f1', registrado_por: RP });
+    const rep = await ok(ent, 'registrar_fondo_rendicion', { ...B, tipo: 'entrega', monto: 800, nro: '476338470', idempotencia: 'wamid.f2', registrado_por: RP });
+    assert.match(JSON.stringify(rep), /ya est/i, 'mismo nro: avisa que ya está');
+    const g = await ok(ent, 'registrar_gasto_rendicion', { ...B, monto: 652, concepto: 'Pintura y madera', idempotencia: 'wamid.g1', registrado_por: RP });
+    await ok(ent, 'registrar_gasto_rendicion', { ...B, monto: 652, concepto: 'Pintura y madera', confirmar: true, firma: g.firma, confirmacion: 'sí', idempotencia: 'wamid.g1', registrado_por: RP });
+    const vr = await ok(ent, 'ver_rendicion', B);
+    assert.match(JSON.stringify(vr), /a favor de Rubik/i);
+    let liq = await ok(ent, 'ver_liquidacion', B);
+    assert.equal(liq.mano_de_obra.saldo, 1852); assert.equal(liq.rendicion.saldo, 148); assert.equal(liq.neto_a_pagar, 1704);
+    const pv = await ok(ent, 'pasar_pago_a_rendicion', { cid: 'cliDemo', pid: 'proyDemo', lid: 'LP', pago: 'p2', motivo: 'era rendición', idempotencia: 'wamid.p1', registrado_por: RP });
+    await ok(ent, 'pasar_pago_a_rendicion', { cid: 'cliDemo', pid: 'proyDemo', lid: 'LP', pago: 'p2', motivo: 'era rendición', confirmar: true, firma: pv.firma, confirmacion: 'sí, pasalo', idempotencia: 'wamid.p1', registrado_por: RP });
+    liq = await ok(ent, 'ver_liquidacion', B);
+    assert.equal(liq.mano_de_obra.saldo, 2000); assert.equal(liq.rendicion.saldo, 296); assert.equal(liq.neto_a_pagar, 1704, 'el neto no cambia');
+    assert.deepEqual(Object.keys(D.proyectos.cliDemo.proyDemo.licitaciones.LP.pagos), ['p1']);
+});
+
 prueba('crear_licitacion y cambiar_estado_proyecto por el conector (proveedor buscado por nombre)', async () => {
     const ent = crearEntorno();
     const D = ent.almacen.datos;
