@@ -45,7 +45,7 @@ const RUTAS_MCP = [
 /** Storage: escribe y lee las del agente (adjuntos de las cotizaciones); las de los Requerimientos solo las LEE. */
 const ARCHIVOS_MCP = ARCHIVOS_AGENTE.concat([
     /^presupuesto\/render_req_[A-Za-z0-9_-]+\.jpg$/,   // render aprobado → imagen del ítem (aprobar_render)
-], require("./imagenes-propias").ARCHIVOS, [require("../documentos").ARCHIVOS[0]], require("../licitaciones/api").ARCHIVOS, require("../impuestos").ARCHIVOS, require("../compras/api").ARCHIVOS);   // comprobantes de pagos de licitaciones
+], require("./imagenes-propias").ARCHIVOS, [require("../documentos").ARCHIVOS[0]], require("../licitaciones/api").ARCHIVOS, require("../impuestos").ARCHIVOS, require("../compras/api").ARCHIVOS, require("./rendicion").ARCHIVOS, require("../sociedad/api").ARCHIVOS);   // comprobantes de pagos de licitaciones
 const ARCHIVOS_MCP_LECTURA = REQ.ARCHIVOS;
 
 const INSTRUCCIONES = `Conector de la app de Rubik Bolivia (taller de stands, mobiliario, letreros). Con él cotizás en la app del dueño, con sus reglas:
@@ -56,6 +56,7 @@ const INSTRUCCIONES = `Conector de la app de Rubik Bolivia (taller de stands, mo
 Flujo: listar_clientes → listar_proyectos (o crear_cliente / crear_proyecto) → abrir_cotizacion (una por chat; guardá cid, pid y conv) → registrar_mensaje_del_dueno y registrar_lectura_de_archivo para tener orígenes → buscar_base / medicion_3d → armar_borrador → ver_borrador → aplicar_al_presupuesto (con la confirmación del dueño).
 Para ajustar una cotización existente: listar_cotizaciones o abrir_cotizacion con item; para no perder la anterior, nueva_version (crea otra VERSIÓN del presupuesto, en borrador). Versiones: solo suma la de trabajo (la aprobada; si no hay, la activa), y licitaciones, producción, compras y cronograma usan esa. Activar o aprobar otra: activar_version / aprobar_version con el sí del dueño. Apagar ítems solo con proponer_apagar_items → sí del dueño → confirmar_propuesta. Ordenar (mover ítems o capítulos) con proponer_ordenar → sí del dueño → confirmar_propuesta; en el borrador, debajo_de y mover. Renombrar un capítulo del presupuesto: proponer_renombrar_capitulo → sí del dueño → confirmar_propuesta. Borrar (ej. duplicados, o un capítulo: los vacíos salen con "vacio" en ver_presupuesto) solo con proponer_eliminar_items → sí del dueño → confirmar_eliminacion (con respaldo; nada se corre de lugar). nueva_version no copia ítems salvo que el dueño diga cuáles (items_a_copiar).
 Requerimientos (lo que el dueño cargó en la app: descripción, fotos anotadas, PDF, 3D): listar_requerimientos → leer_requerimiento (ves las fotos, las vistas del 3D y las páginas de los PDF) → cliente/proyecto → abrir_cotizacion → asignar_requerimiento (con confirmación del dueño) → cotizar citando los adjuntos copiados.
+Espacio (Rubik o Sociedad Rubik × Strativa): si el pedido viene de Strativa, Leonardo o Sergio, o la marca es de la sociedad, el cliente o proyecto nuevo va en el espacio sociedad; si no está claro, preguntá «¿Rubik o sociedad?» antes de crear.
 Si está el skill "cotizar-en-rubik", seguilo. Respondé en español de Bolivia, corto.`;
 
 function dependencias(admin, esHub) {

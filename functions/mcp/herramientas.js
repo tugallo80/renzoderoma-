@@ -271,7 +271,7 @@ const HERRAMIENTAS = [
                 properties: {
                     nombre: { type: "string", maxLength: 120 }, rubro: { type: "string", maxLength: 120 },
                     wsp: { type: "string", maxLength: 40, description: "WhatsApp, si el dueño lo dio." }, email: { type: "string", maxLength: 120 },
-                    espacio: { type: "string", enum: ESP.ESPACIOS, description: "\"sociedad\" si es un cliente de la Sociedad Rubik × Strativa (lo traen Leonardo o Sergio); por defecto \"rubik\"." },
+                    espacio: { type: "string", enum: ESP.ESPACIOS, description: "\"sociedad\" si es un cliente de la Sociedad Rubik × Strativa (lo traen Strativa, Leonardo o Sergio, o la marca es de la sociedad); por defecto \"rubik\". Si no está claro, preguntá «¿Rubik o sociedad?» antes de crear." },
                     forzar: { type: "boolean" },
                 },
                 required: ["nombre"],
@@ -322,7 +322,7 @@ const HERRAMIENTAS = [
         def: {
             name: "crear_proyecto",
             title: "Crear proyecto",
-            description: "Crea un proyecto dentro de un cliente (como en proyectos-cliente.html), por defecto en estado \"cotizacion\". Si ya hay uno con el mismo nombre en ese cliente, no lo crea y devuelve el existente (forzar: true para crearlo igual, si el dueño lo confirma).",
+            description: "Crea un proyecto dentro de un cliente (como en proyectos-cliente.html), por defecto en estado \"cotizacion\". Si ya hay uno con el mismo nombre en ese cliente, no lo crea y devuelve el existente (forzar: true para crearlo igual, si el dueño lo confirma). El espacio sale del cliente; con espacio lo podés fijar para este proyecto (ej. un proyecto de la sociedad dentro del cliente STRATIVA). ESPACIO: si el pedido viene de Strativa, Leonardo o Sergio, o la marca es de la Sociedad Rubik × Strativa, va en el espacio \"sociedad\"; si no está claro, preguntá en una línea «¿Rubik o sociedad?» antes de crear.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -330,6 +330,7 @@ const HERRAMIENTAS = [
                     estado: { type: "string", enum: ["cotizacion", "planificacion", "produccion", "entregado", "cerrado"] },
                     mes: { type: "string", description: "Opcional: AAAA-MM del proyecto (por defecto, este mes)." },
                     agencia: { type: "boolean", description: "Formato de cotización de agencia (solo si el dueño lo pide)." },
+                    espacio: { type: "string", enum: ESP.ESPACIOS, description: "Opcional: rubik o sociedad. Por defecto, el del cliente." },
                     forzar: { type: "boolean" },
                 },
                 required: ["cid", "nombre"],
@@ -348,7 +349,7 @@ const HERRAMIENTAS = [
             const igual = Object.keys(ps).find((k) => ps[k] && norm(ps[k].nombre) === norm(nombre));
             if (igual && !e.forzar) return { creado: false, ya_existe: { pid: igual, nombre: ps[igual].nombre, estado: ps[igual].estado }, aviso: "Ya hay un proyecto con ese nombre en este cliente: usá ese pid. Si es otro, repetí con forzar: true." };
             const fecha = e.mes ? `${e.mes}-01T00:00:00.000Z` : new Date(almacen.ahora()).toISOString();
-            const datos = { nombre, espacio: ESP.espacioDe(cliP), estado: e.estado || "cotizacion", fecha_creacion: fecha, orden: Object.keys(ps).length };
+            const datos = { nombre, espacio: ESP.espacioDe(e.espacio, cliP), estado: e.estado || "cotizacion", fecha_creacion: fecha, orden: Object.keys(ps).length };
             if (e.agencia) datos.tipo = "agencia";
             const pid = await al.agregar(`proyectos/${e.cid}`, datos);
             return { creado: true, cid: e.cid, pid, nombre, espacio: datos.espacio, estado: datos.estado, siguiente: "abrir_cotizacion para empezar a cotizar en este proyecto" };
@@ -1207,6 +1208,9 @@ HERRAMIENTAS.push(...require("./presupuesto-extra")({ falla, proyecto, acotar })
 HERRAMIENTAS.push(...require("./cobros")({ falla, acotar }));
 // ---------- compras y gastos (la regla de functions/compras/api.js) — functions/mcp/compras.js
 HERRAMIENTAS.push(...require("./compras")({ falla, acotar }));
+// ---------- rendición de cuentas e informe final (functions/mcp/rendicion.js) y mover un proyecto de espacio (functions/mcp/espacios.js)
+HERRAMIENTAS.push(...require("./rendicion")({ falla, acotar }));
+HERRAMIENTAS.push(...require("./espacios")({ falla, acotar }));
 // ---------- operar los proyectos (licitaciones…): las mismas operaciones de servidor que las pantallas — functions/mcp/operaciones.js
 HERRAMIENTAS.push(...require("./operaciones")({ falla, acotar }));
 // ---------- para el contador: Excel RCV (SIAT) + PDF con las facturas escaneadas — functions/mcp/impuestos.js

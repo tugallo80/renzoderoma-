@@ -24,7 +24,7 @@ const STRATIVA = "-OwsVUU9wnT_iVM5jQ9S";
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const RUTAS = [/^clientes$/, /^clientes\/[^/]+$/, /^clientes\/[^/]+\/(espacio|es_socio|espacio_cambiado)$/, /^proyectos$/, /^proyectos\/[^/]+(\/[^/]+)?$/,
     /^base_propuestas(\/[^/]+)?(\/(estado|resuelta))?$/, /^base_datos\/materiales\/[^/]+(\/(n|u|p|proveedor_ref|fecha_mod|falta_precio|origen))?$/, /^base_datos\/historial_cambios\/[^/]+$/,
-    /^proyectos\/[^/]+\/[^/]+\/(espacio|agente\/conversaciones_meta\/[^/]+\/espacio)$/,
+    /^proyectos\/[^/]+\/[^/]+\/(espacio|espacio_cambiado|agente\/conversaciones_meta\/[^/]+\/espacio)$/,
     /^requerimientos$/, /^requerimientos\/[^/]+\/espacio$/, /^acceso\/sociedad(\/[^/]+)?$/, /^acceso\/hub\/[^/]+$/];
 const ARCHIVOS = [/^respaldos\/sociedad\/[A-Za-z0-9_.-]+\.json$/];
 
@@ -68,6 +68,36 @@ async function resumen(almacen) {
 }
 
 /** Pasa un cliente (con todo lo suyo) a un espacio. Respaldo completo antes, en Storage. Idempotente. */
+/**
+ * Pasa UN proyecto (con sus cotizaciones y requerimientos) a un espacio, SIN cambiarlo de cliente: los ids y todo lo que
+ * cuelga del proyecto (versiones, compras, pagos, licitaciones, cobros, adjuntos, conversaciones) quedan donde están; solo
+ * cambia el campo espacio (que manda sobre el del cliente). Respaldo completo antes, en Storage. vista_previa: no escribe.
+ */
+async function moverProyecto(almacen, b, quien) {
+    const cid = String(b.cid || ""), pid = String(b.pid || "");
+    if (!ID.test(cid) || !ID.test(pid)) falla("Proyecto inválido.");
+    const espacio = ESPACIOS.includes(b.espacio) ? b.espacio : falla(`Espacio inválido: ${ESPACIOS.join(" o ")}.`);
+    const [p, cliente, reqs] = await Promise.all([almacen.leer(`proyectos/${cid}/${pid}`), almacen.leer(`clientes/${cid}`), almacen.leer("requerimientos")]);
+    if (!p || typeof p.nombre !== "string") falla("No existe el proyecto.", 404);
+    const antes = espacioDe(p, cliente);
+    const convs = Object.keys((p.agente && p.agente.conversaciones_meta) || {});
+    const susReqs = obj(reqs).filter(([, r]) => r.cid === cid && r.pid === pid).map(([id]) => id);
+    const plan = { cid, pid, proyecto: p.nombre, cliente: (cliente && cliente.nombre) || cid, espacio_antes: antes, espacio_despues: espacio,
+        cotizaciones: convs.length, requerimientos: susReqs.length, sin_cambios: antes === espacio && p.espacio === espacio || undefined };
+    if (b.vista_previa === true || plan.sin_cambios) return Object.assign({ ok: true, vista_previa: b.vista_previa === true || undefined }, plan);
+    const ahora = almacen.ahora();
+    const sello = new Date(ahora).toISOString().replace(/[:.]/g, "-");
+    const respaldo = `respaldos/sociedad/${sello}-${cid}-${pid}.json`;
+    await almacen.subirArchivo(respaldo, Buffer.from(JSON.stringify({ fecha: ahora, por: quien, cid, pid, proyecto: p,
+        requerimientos: Object.fromEntries(susReqs.map((id) => [id, (reqs || {})[id]])) })), "application/json");
+    const m = { [`proyectos/${cid}/${pid}/espacio`]: espacio,
+        [`proyectos/${cid}/${pid}/espacio_cambiado`]: { fecha: ahora, antes, despues: espacio, por: quien.nombre || quien.uid || "dueño", respaldo, motivo: String(b.motivo || "").slice(0, 300) || null } };
+    convs.forEach((conv) => { m[`proyectos/${cid}/${pid}/agente/conversaciones_meta/${conv}/espacio`] = espacio; });
+    susReqs.forEach((id) => { m[`requerimientos/${id}/espacio`] = espacio; });
+    await almacen.actualizarVarios(m);
+    return Object.assign({ ok: true, respaldo }, plan);
+}
+
 async function moverCliente(almacen, b, quien, extra) {
     const cid = String(b.cid || "");
     if (!ID.test(cid)) falla("Cliente inválido.");
@@ -249,4 +279,4 @@ async function atender(almacen, b, quien, deps) {
     }
 }
 
-module.exports = { atender, resumen, moverCliente, rolDe, RUTAS, ARCHIVOS, STRATIVA, ErrorPedido };
+module.exports = { atender, resumen, moverCliente, moverProyecto, rolDe, RUTAS, ARCHIVOS, STRATIVA, ErrorPedido };
