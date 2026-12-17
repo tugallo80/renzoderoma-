@@ -172,6 +172,20 @@ corregí y reintentá; si falta un dato, preguntalo.
   Solo con lo que dice la factura o el dueño. La misma factura no se carga dos veces (`repetida`). Sin proyecto, pasá
   `categoria` (gasto de funcionamiento). Anular: desde la app (Tesorería).
 
+## Rendición e informe final
+- **`rendicion_proyecto`** `{cid, pid}` → SOLO LECTURA: presupuesto de la versión de trabajo (venta, costo sin utilidad,
+  margen) contra el costo real (compras, caja chica, supervisores, mano de obra contratada y pagada), margen real, cobros y
+  saldo, cada gasto con su comprobante (factura/recibo, nro, NIT, crédito fiscal, enlace) y los faltantes (sin
+  comprobante, contratos con saldo, caja chica por aprobar, saldo por cobrar).
+- **`informe_final_proyecto`** `{cid, pid}` → el mismo informe en PDF (enlace de descarga).
+
+## Espacios (Rubik o sociedad)
+- Si el pedido viene de Strativa, Leonardo o Sergio, o la marca es de la Sociedad Rubik × Strativa, el cliente o proyecto
+  nuevo va en el espacio `sociedad` (`crear_cliente`/`crear_proyecto` con `espacio`); si no está claro, preguntá en una
+  línea «¿Rubik o sociedad?» antes de crear.
+- **`mover_proyecto_espacio`** `{cid, pid, espacio, motivo?, vista_previa?, confirmado?}` → pasa un proyecto a la sociedad (o
+  a Rubik) sin cambiarlo de cliente ni de id, con respaldo. Primero `vista_previa: true`; con el sí del dueño, `confirmado: true`.
+
 ## Ejemplo corto
 
 ```

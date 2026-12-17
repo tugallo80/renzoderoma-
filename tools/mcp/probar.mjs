@@ -1662,6 +1662,69 @@ prueba('registrar_compra: la factura de gasolina del proyecto (egreso, gasto del
     assert.ok((await llamar(ent, 'registrar_compra', { ...P, total: 10, medio_pago: 'bitcoin' })).error);
 });
 
+prueba('rendicion_proyecto e informe_final_proyecto: presupuesto vs real, gastos con comprobante, mano de obra, cobros y faltantes; solo lectura', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const D = ent.almacen.datos, pr = D.proyectos.cliDemo.proyDemo;
+    // presupuesto 2 × 750 = 1500 (utilidad 50 % → costo presupuestado 1000)
+    pr.pagos = { c1_0: { monto: 1000, fecha: '2026-12-01', nota: 'Anticipo' } };
+    await ok(ent, 'registrar_compra', { ...P, proveedor: 'Maderas SRL', nit: '1020304050', factura: '77', fecha: '2026-12-02', total: 300, medio_pago: 'qr' });
+    await ok(ent, 'registrar_compra', { ...P, proveedor: 'Ferretería sin factura', fecha: '2026-12-03', total: 50, medio_pago: 'efectivo' });
+    D.caja_chica = { w1: { nombre: 'Pepe', gastos: { g1: { pid: 'proyDemo', monto: 40, fecha: '2026-12-04', concepto: 'Tornillos', estado: 'aprobado', comprobante: 'https://firebasestorage.googleapis.com/x' },
+        g2: { pid: 'proyDemo', monto: 15, fecha: '2026-12-05', concepto: 'Taxi', estado: 'pendiente' } } } };
+    pr.licitaciones = { L1: { worker_id: 'wX', worker_name: 'Juan Pintor', estado: 'aprobado', precio_final: 200, pagos: { p1: { monto: 150, fecha: '2026-12-06', concepto: 'Adelanto' } } } };
+    const antes = JSON.stringify(D);
+    const r = await ok(ent, 'rendicion_proyecto', P);
+    assert.equal(r.presupuesto.venta, 1500); assert.equal(r.presupuesto.costo_presupuestado, 1000, 'pu sin la utilidad de 50 %'); assert.equal(r.presupuesto.margen_presupuestado, 500);
+    assert.equal(r.real.compras, 350); assert.equal(r.real.caja_chica, 40); assert.equal(r.real.mano_obra_contratada, 200); assert.equal(r.real.mano_obra_pagada, 150);
+    assert.equal(r.real.costo_total, 590); assert.equal(r.real.margen, 910); assert.equal(r.real.margen_pct, 60.67);
+    assert.equal(r.cobros.cobrado, 1000); assert.equal(r.cobros.saldo_por_cobrar, 500);
+    const conFac = r.gastos.find((g) => g.nro === '77');
+    assert.equal(conFac.documento, 'factura'); assert.equal(conFac.credito_fiscal, true); assert.equal(conFac.medio, 'qr');
+    assert.equal(r.gastos.find((g) => g.proveedor === 'Ferretería sin factura').documento, 'recibo');
+    assert.equal(r.gastos.find((g) => g.tipo === 'caja_chica').quien, 'Pepe');
+    const falt = r.faltantes.map((x) => x.que).join(' | ');
+    assert.match(falt, /gasto sin comprobante/); assert.match(falt, /pago a trabajador sin comprobante/); assert.match(falt, /saldo por pagar/);
+    assert.match(falt, /caja chica por aprobar/); assert.match(falt, /saldo por cobrar/);
+    assert.equal(r.mano_obra[0].saldo, 50); assert.equal(r.sociedad, undefined, 'proyecto de Rubik');
+    assert.equal(JSON.stringify(D), antes, 'no cambia nada');
+    // informe final en PDF
+    const inf = await ok(ent, 'informe_final_proyecto', P);
+    assert.match(inf.nombre, /^informe_final_Proyecto_demo_\d{4}-\d{2}-\d{2}\.pdf$/);
+    assert.match(inf.url, /documentos%2FcliDemo%2FproyDemo%2Finforme_final_/);
+    const txt = ent.almacen.archivos.get(`documentos/cliDemo/proyDemo/${inf.nombre}`).buf.toString('latin1');
+    assert.ok(txt.startsWith('%PDF') && txt.includes('INFORME FINAL') && txt.includes('Maderas SRL') && txt.includes('SALDO POR COBRAR') && txt.includes('/URI'), 'PDF con gastos y enlaces');
+    assert.equal(inf.resumen.faltantes, r.faltantes.length);
+    assert.match((await llamar(ent, 'rendicion_proyecto', { cid: 'cliDemo', pid: 'noHay' })).texto, /no existe el proyecto/);
+});
+
+prueba('mover_proyecto_espacio: vista previa sin cambios, con confirmado pasa a la sociedad (ids iguales, respaldo, cotizaciones); crear_proyecto con espacio', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const D = ent.almacen.datos;
+    const ab = await ok(ent, 'abrir_cotizacion', { ...P, titulo: 'Para la sociedad' });
+    const antes = JSON.stringify(D.proyectos.cliDemo.proyDemo);
+    const v = await ok(ent, 'mover_proyecto_espacio', { ...P, espacio: 'sociedad', vista_previa: true });
+    assert.equal(v.vista_previa, true); assert.equal(v.espacio_antes, 'rubik'); assert.equal(v.espacio_despues, 'sociedad'); assert.equal(v.cotizaciones, 1);
+    assert.equal(JSON.stringify(D.proyectos.cliDemo.proyDemo), antes, 'la vista previa no cambia nada');
+    const sinConf = await ok(ent, 'mover_proyecto_espacio', { ...P, espacio: 'sociedad' });
+    assert.equal(sinConf.vista_previa, true, 'sin confirmado: true es vista previa');
+    const r = await ok(ent, 'mover_proyecto_espacio', { ...P, espacio: 'sociedad', motivo: 'proyecto de la sociedad', confirmado: true });
+    assert.ok(r.respaldo && ent.almacen.archivos.get(r.respaldo), 'respaldo en Storage');
+    const p = D.proyectos.cliDemo.proyDemo;
+    assert.equal(p.espacio, 'sociedad'); assert.equal(p.agente.conversaciones_meta[ab.conv].espacio, 'sociedad');
+    assert.ok(p.presupuesto.items.length && p.nombre === 'Proyecto demo', 'el resto queda igual, mismo cid/pid');
+    assert.equal(D.clientes.cliDemo.espacio, undefined, 'el cliente sigue en Rubik');
+    assert.equal((await ok(ent, 'listar_proyectos', { cid: 'cliDemo' })).proyectos.find((x) => x.pid === 'proyDemo').espacio, 'sociedad');
+    assert.ok((await ok(ent, 'rendicion_proyecto', P)).sociedad, 'en la sociedad muestra la utilidad a repartir');
+    assert.equal((await ok(ent, 'mover_proyecto_espacio', { ...P, espacio: 'sociedad', confirmado: true })).sin_cambios, true);
+    // proyecto nuevo de la sociedad dentro de un cliente de Rubik
+    const np = await ok(ent, 'crear_proyecto', { cid: 'cliDemo', nombre: 'Pepsi Black demo', espacio: 'sociedad' });
+    assert.equal(np.espacio, 'sociedad'); assert.equal(D.proyectos.cliDemo[np.pid].espacio, 'sociedad');
+    assert.equal((await ok(ent, 'crear_proyecto', { cid: 'cliDemo', nombre: 'Otro de Rubik' })).espacio, 'rubik');
+    assert.match(H.definiciones().find((d) => d.name === 'crear_proyecto').description, /¿Rubik o sociedad\?/);
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
 prueba('token de servicio (oficina): formato, secreto, todas las herramientas de la cuenta de Renzo; todos los clientes o una lista', async () => {
