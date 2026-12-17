@@ -167,10 +167,13 @@ corregí y reintentá; si falta un dato, preguntalo.
 
 ## Compras y gastos
 - **`registrar_compra`** `{cid?, pid?, proveedor, nit, factura, cuf?, fecha, total, detalle?: [{material, cantidad, unidad, precio}],
-  nota?, medio_pago, pagado_por?, a_nombre_de?, categoria?, idempotencia?}` → anota una compra o gasto con la misma regla que
+  nota?, medio_pago, pagado_por?, a_nombre_de?, categoria?, idempotencia?, foto?}` → anota una compra o gasto con la misma regla que
   la app y Kay: egreso, gasto del proyecto (con cid/pid), crédito fiscal si tiene número de factura, proveedor y precios.
   Solo con lo que dice la factura o el dueño. La misma factura no se carga dos veces (`repetida`). Sin proyecto, pasá
-  `categoria` (gasto de funcionamiento). Anular: desde la app (Tesorería).
+  `categoria` (gasto de funcionamiento). Anular: desde la app (Tesorería). Sin `foto` queda sin comprobante: avisale al dueño.
+- **`adjuntar_comprobante`** `{tipo: compra|deposito|devolucion|gasto, id, worker_id?, foto, reemplazar?}` → pega la foto (o PDF)
+  que faltaba a una compra (`id` = compra_id, de `rendicion_proyecto`) o a un movimiento de la rendición (`worker_id` e `id`, de
+  `ver_rendicion` → `sin_comprobante`). No pisa una foto que ya está salvo `reemplazar: true`. En la app: botón "Comprobante".
 
 ## Rendición e informe final
 - **`rendicion_proyecto`** `{cid, pid}` → SOLO LECTURA: presupuesto de la versión de trabajo (venta, costo sin utilidad,
@@ -222,13 +225,15 @@ Dos cuentas separadas por trabajador y proyecto: el **contrato de mano de obra**
 (fondos que se le dan para comprar y los gastos que rinde). Todas las escrituras: primero sin `confirmar` → `vista_previa` +
 `firma`; le mostrás eso al dueño, y con su sí repetís con `confirmar: true`, la misma `firma`, `confirmacion` (lo que dijo),
 `registrado_por` e `idempotencia`. El `nro` de comprobante o transacción evita cargar dos veces lo mismo.
-- **`ver_rendicion`** `{worker_id | telefono, cid, pid}` → fondos, devoluciones y gastos (con estado), y saldo
-  "a favor de Rubik" (el trabajador devuelve) o "a favor del trabajador" (Rubik le debe).
+- **`ver_rendicion`** `{worker_id | telefono, cid, pid}` → fondos, devoluciones y gastos (con estado), saldo
+  "a favor de Rubik" (el trabajador devuelve) o "a favor del trabajador" (Rubik le debe) y `sin_comprobante` (lo que falta
+  respaldar con foto: pedíselo al dueño y pegalo con `adjuntar_comprobante`).
 - **`registrar_fondo_rendicion`** `{worker_id, cid, pid, tipo: entrega|devolucion, monto, fecha?, medio?, nro?,
-  nota?, …}` → plata entregada para compras o devuelta por el trabajador.
+  concepto?, foto?, …}` → plata entregada para compras o devuelta por el trabajador.
 - **`registrar_gasto_rendicion`** `{worker_id, cid, pid, monto, concepto, proveedor?, fecha?, factura?, nro?,
-  item?, compra_id?, …}` → gasto rendido; `item` lo vincula a un ítem del presupuesto y `compra_id` a una compra del proyecto
-  (no se cuenta dos veces en el costo). Kay usa estas mismas al recibir un comprobante por WhatsApp.
+  item?, compra_id?, foto?, …}` → gasto rendido; `item` lo vincula a un ítem del presupuesto y `compra_id` a una compra del
+  proyecto (no se cuenta dos veces en el costo). Con `compra_id` y sin `monto`, monto, fecha, proveedor y foto salen de la compra
+  (así se rinden las compras que el trabajador hizo con la plata entregada). Kay usa estas mismas al recibir un comprobante por WhatsApp.
 - **`ver_liquidacion`** `{worker_id, cid, pid, pdf?, lid?}` → saldo de mano de obra ± saldo de la rendición =
   **neto a pagar**, con el detalle de las dos cuentas. Con `pdf: true` devuelve el link del PDF para mandarle.
 - **`pagar_liquidacion`** `{worker_id, cid, pid, lid?, monto, fecha?, medio?, nro?, …}` → reparte un pago: una

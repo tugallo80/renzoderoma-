@@ -259,4 +259,35 @@ await prueba('pasar un pago de la licitación a la rendición: anula el pago (hi
     assert.equal((await opI(al, { accion: 'pasar_pago_a_rendicion', cid: 'cliA', pid: 'proyA', lid: 'L1', pago: 'p2', motivo: 'x' })).status, 404, 'ya pasado');
 });
 
+await prueba('comprobantes: sin_comprobante, rendir una compra ya cargada (monto y foto de la compra) y pegar la foto que faltaba después', async () => {
+    const al = conLicitacion(null);
+    al.datos.proyectos.cliA.proyA.historial_compras.c2 = { total: 218, proveedor: 'Ferretería', fecha: '2026-12-16', compra_id: 'c2', comprobante: 'https://x/foto-c2.jpg', nota: 'Material de ferretería' };
+    const C = require('../../functions/compras/api.js');
+    const base = { worker_id: 'wPollo', cid: 'cliA', pid: 'proyA' };
+    const d = ok(await opI(al, { ...base, accion: 'entregar', monto: 800, nro: '476338470' }));
+    const g1 = ok(await opI(al, { ...base, accion: 'registrar_gasto', compra_id: 'c2' }));
+    const g2 = ok(await opI(al, { ...base, accion: 'registrar_gasto', compra_id: 'c1' }));
+    let e = ok(await opI(al, { ...base, accion: 'estado' }));
+    const m1 = e.movimientos.find((m) => m.id === g1.id), m2 = e.movimientos.find((m) => m.id === g2.id);
+    assert.equal(m1.monto, 218); assert.equal(m1.fecha, '2026-12-16'); assert.equal(m1.comprobante, 'https://x/foto-c2.jpg');
+    assert.equal(m2.monto, 594); assert.equal(m2.comprobante, null);
+    assert.deepEqual(e.sin_comprobante.map((x) => x.id).sort(), [d.id, g2.id].sort());
+    // la foto de la compra c1 llega después: se pega en la compra y la rendición la toma de ahí
+    al.datos.compras = { c1: { fecha: '2026-12-10', mes: '2026-12', total: 594, proyecto: { cid: 'cliA', pid: 'proyA' }, estado: 'registrada' } };
+    const alC = crearAlmacenMemoria(al.datos, C.RUTAS, C.ARCHIVOS);
+    const rc = await C.atender(alC, { accion: 'adjuntar_comprobante', id: 'c1', foto: { datos_base64: JPG } }, DUENO);
+    assert.equal(rc.status, 200, JSON.stringify(rc.cuerpo));
+    assert.equal((await C.atender(alC, { accion: 'adjuntar_comprobante', id: 'c1', foto: { datos_base64: JPG } }, DUENO)).status, 409, 'no pisa la foto');
+    const fotoC1 = alC.datos.proyectos.cliA.proyA.historial_compras.c1.comprobante;
+    assert.ok(fotoC1); assert.equal(alC.datos.compras.c1.comprobante.url, fotoC1);
+    al.datos.proyectos.cliA.proyA.historial_compras.c1.comprobante = fotoC1;   // (otro almacén en memoria: misma base en la realidad)
+    // la entrega: foto del QR después
+    ok(await opI(al, { ...base, accion: 'adjuntar_comprobante', tipo: 'deposito', id: d.id, foto: { datos_base64: JPG } }));
+    e = ok(await opI(al, { ...base, accion: 'estado' }));
+    assert.equal(e.sin_comprobante.length, 0, JSON.stringify(e.sin_comprobante));
+    assert.equal(e.movimientos.find((m) => m.id === g2.id).comprobante_de, 'compra');
+    const pr = ok(await opI(al, { accion: 'proyecto', cid: 'cliA', pid: 'proyA' }));
+    assert.equal(pr.personas.wPollo.sin_comprobante.length, 0);
+});
+
 console.log(`\n${bien}/${total} pruebas OK`);

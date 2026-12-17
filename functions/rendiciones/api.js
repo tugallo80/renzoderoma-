@@ -20,11 +20,14 @@
  *   entregar       {persona, monto, fecha?, concepto?, cid?, pid?, medio?, foto?, nro?}
  *   registrar_gasto {persona, monto, concepto, fecha?, cid?, pid?, proveedor?, foto?, nro?, item?, compra_id?}   (via whatsapp del trabajador → pendiente)
  *                  item = id o n del ítem del presupuesto; compra_id = la compra del proyecto (historial_compras) que es este gasto:
- *                  ese gasto ya cuenta en el proyecto como compra, así que no se suma otra vez (finanzas.js)
+ *                  ese gasto ya cuenta en el proyecto como compra, así que no se suma otra vez (finanzas.js). Con compra_id y
+ *                  sin monto, el monto, la fecha, el proveedor y la foto salen de la compra (rendir una compra ya cargada).
  *   devolver       {persona, monto, fecha?, concepto?, cid?, pid?, medio?, foto?, nro?}   (devolución de lo que le sobró)
  *   nro (de transacción, comprobante o factura): si ya está cargado para esa persona, no se repite (devuelve el que estaba)
  *   aprobar / rechazar {persona, id, motivo?}                      (gastos pendientes)
  *   anular         {persona, tipo: deposito|gasto, id, motivo}
+ *   adjuntar_comprobante {persona, tipo: deposito|devolucion|gasto, id, foto, reemplazar?}  (la foto que faltaba, después)
+ *   estado/proyecto traen sin_comprobante: lo que cuenta y no tiene foto (un gasto vinculado a una compra usa la foto de la compra)
  *   crear_link     {persona, cid?, pid?, dias?}  → link personal a rendir.html (mini app sin login) · revocar_link {id} · links {persona}
  * Gastos con detalle: items [{detalle, cantidad, unidad, precio}] → el monto es la suma (subtotal = cantidad × precio).
  * El link (functions/rendiciones/link.js) guarda solo el hash del token en /rendicion_links (cerrado a la app).
@@ -41,7 +44,7 @@ const NO_CUENTAN = ["rechazado", "anulado"];
 
 const RUTAS = [
     /^caja_chica(\/|$)/,
-    /^compras_facturadas\/[^/]+(\/(anulada|anulada_info))?$/,   // crédito fiscal de una factura rendida, al aprobarla
+    /^compras_facturadas\/[^/]+(\/(anulada|anulada_info|comprobante))?$/,   // crédito fiscal de una factura rendida, al aprobarla
     ...Avisos.RUTAS,
     /^rendicion_links(\/|$)/,
     /^personal$/,
@@ -103,7 +106,7 @@ function calcular(caja, desde, hasta, filtro) {
     const gas = valores(caja && caja.gastos).filter(([, g]) => ok(g)).map(([k, g]) => ({ id: k, tipo: "gasto", fecha: fechaDe(g), monto: r2(montoDe(g)),
         concepto: g.concepto || g.descripcion || g.desc || g.proveedor || "Gasto", proveedor: g.proveedor || null, proyecto: g.proyecto || null, pid: g.pid || null,
         comprobante: g.comprobante || (Array.isArray(g.fotos) ? g.fotos[0] : null) || null, estado: g.estado || "aprobado", motivo: g.motivo_rechazo || null, por: g.registrado_por || null,
-        nro: g.nro || (g.factura && g.factura.nro) || null, item: g.item || undefined, compra_id: g.compra_id || undefined }));
+        nro: g.nro || (g.factura && g.factura.nro) || null, item: g.item || undefined, compra_id: g.compra_id || undefined, cid: g.cid || undefined }));
     const movs = deps.concat(dev, gas).filter((m) => enRango(m.fecha)).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
     const suma = (l) => r2(l.reduce((s, m) => s + m.monto, 0));
     // el saldo es de toda la historia (no del rango): lo que tiene en mano hoy
@@ -118,7 +121,27 @@ function calcular(caja, desde, hasta, filtro) {
         saldo: saldoCuenta(entregado, devuelto, aprobado, pendiente),
         en_rango: { entregado: suma(movs.filter((m) => m.tipo === "deposito" && m.estado !== "anulado")), gastado: suma(movs.filter((m) => m.tipo === "gasto" && !NO_CUENTAN.includes(m.estado))) },
         pendientes: gas.filter((g) => g.estado === "pendiente").map((g) => g.id),
+        sin_comprobante: sinComprobante(movs),
     };
+}
+
+/** Movimientos que cuentan y no tienen foto del comprobante (para ordenar la rendición: qué falta pedir). */
+const sinComprobante = (movs) => movs.filter((m) => !m.comprobante && !["anulado", "rechazado"].includes(m.estado) && !(m.liquidacion && !m.nro && m.tipo !== "gasto"))
+    .map((m) => ({ id: m.id, tipo: m.tipo, fecha: m.fecha, monto: m.monto, concepto: m.concepto }));
+
+/** Un gasto vinculado a una compra del proyecto muestra la foto de esa compra (si el gasto no tiene la suya). */
+async function comprobantesDeCompras(almacen, r, proy) {
+    const faltan = r.movimientos.filter((m) => m.tipo === "gasto" && m.compra_id && !m.comprobante && (m.cid || proy) && m.pid);
+    if (!faltan.length) return r;
+    const cache = {};
+    for (const m of faltan) {
+        const cid = m.cid || proy.cid, ruta = `proyectos/${cid}/${m.pid}/historial_compras`;
+        if (!(ruta in cache)) cache[ruta] = (await almacen.leer(ruta)) || {};
+        const c = Object.entries(cache[ruta]).find(([h, x]) => x && (h === m.compra_id || x.compra_id === m.compra_id));
+        if (c && c[1].comprobante) { m.comprobante = c[1].comprobante; m.comprobante_de = "compra"; }
+    }
+    r.sin_comprobante = sinComprobante(r.movimientos);
+    return r;
 }
 
 /** Saldo de la cuenta de rendición: entregado − devuelto − rendido (lo aprobado). Los pendientes se avisan aparte. */
@@ -142,7 +165,7 @@ async function estado(almacen, b) {
     const desde = b.desde ? fecha(b.desde, "Desde") : null, hasta = b.hasta ? fecha(b.hasta, "Hasta") : null;
     const proy = await proyectoOpcional(almacen, b);
     const caja = await almacen.leer(`caja_chica/${p.wid}`);
-    const r = calcular(caja, desde, hasta, proy ? delProyecto(proy.pid, proy.nombre) : null);
+    const r = await comprobantesDeCompras(almacen, calcular(caja, desde, hasta, proy ? delProyecto(proy.pid, proy.nombre) : null), proy);
     return Object.assign({ worker_id: p.wid, nombre: p.nombre, desde, hasta, proyecto: proy ? proy.nombre : null, cid: proy ? proy.cid : null, pid: proy ? proy.pid : null }, r,
         { nota: r.totales.saldo_en_mano < 0 ? `Gastó ${r2(-r.totales.saldo_en_mano)} Bs más de lo entregado: se le debe.` : null });
 }
@@ -162,11 +185,13 @@ async function proyecto(almacen, b) {
     const [cajas, ps] = await Promise.all([almacen.leer("caja_chica"), almacen.leer("personal")]);
     const filtro = delProyecto(proy.pid, proy.nombre);
     const personas = {};
-    Object.keys(cajas || {}).filter((k) => C.ID.test(k)).forEach((wid) => {
-        const r = calcular(cajas[wid], null, null, filtro);
-        if (!r.movimientos.length) return;
-        personas[wid] = { worker_id: wid, nombre: (ps && ps[wid] && ps[wid].nombre) || wid, totales: r.totales, saldo: r.saldo, movimientos: r.movimientos, pendientes: r.pendientes };
-    });
+    for (const wid of Object.keys(cajas || {}).filter((k) => C.ID.test(k))) {
+        const r0 = calcular(cajas[wid], null, null, filtro);
+        if (!r0.movimientos.length) continue;
+        const r = await comprobantesDeCompras(almacen, r0, proy);
+        personas[wid] = { worker_id: wid, nombre: (ps && ps[wid] && ps[wid].nombre) || wid, totales: r.totales, saldo: r.saldo, movimientos: r.movimientos, pendientes: r.pendientes,
+            sin_comprobante: r.sin_comprobante };
+    }
     return { cid: proy.cid, pid: proy.pid, proyecto: proy.nombre, personas };
 }
 
@@ -229,7 +254,7 @@ async function compraDelProyecto(almacen, proy, cid) {
     const hist = (await almacen.leer(`proyectos/${proy.cid}/${proy.pid}/historial_compras`)) || {};
     const c = Object.entries(hist).find(([h, x]) => x && (h === k || x.compra_id === k));
     if (!c) falla(`No hay una compra ${k} en el proyecto.`);
-    return { compra_id: c[1].compra_id || c[0], total: r2(c[1].total), proveedor: c[1].proveedor || null };
+    return { compra_id: c[1].compra_id || c[0], total: r2(c[1].total), proveedor: c[1].proveedor || null, comprobante: c[1].comprobante || null, nota: c[1].nota || null, fecha: c[1].fecha || null };
 }
 
 /** Renglones del gasto (mini app del link o la pantalla): {desc, cant, und, pu, monto} como ya los muestra la app del trabajador. */
@@ -258,12 +283,15 @@ async function registrarGasto(almacen, b, quien) {
     const p = await persona(almacen, b);
     const factura = limpiarFactura(b.factura);
     const items = limpiarItems(b.items);
-    const monto = items ? r2(items.reduce((s, it) => s + it.monto, 0)) : numero(b.monto, "Monto");
+    // rendir una compra ya cargada en el proyecto: monto, proveedor, fecha y foto salen de la compra si no se dicen
+    const compra0 = b.compra_id && b.monto == null && !items ? await compraDelProyecto(almacen, await proyectoOpcional(almacen, b), b.compra_id) : null;
+    const monto = items ? r2(items.reduce((s, it) => s + it.monto, 0)) : compra0 ? compra0.total : numero(b.monto, "Monto");
     if (monto <= 0) falla("El total tiene que ser mayor a cero.");
     if (monto > 200000) falla("El total es demasiado alto para una rendición: revisalo.");
-    const concepto = texto(b.concepto, 200) || (items ? items.map((it) => it.desc).join(", ").slice(0, 200) : "");
+    const concepto = texto(b.concepto, 200) || (items ? items.map((it) => it.desc).join(", ").slice(0, 200) : "")
+        || (compra0 ? texto(compra0.nota && compra0.nota !== "Compra" ? compra0.nota : `Compra${compra0.proveedor ? " a " + compra0.proveedor : ""}`, 200) : "");
     if (!concepto) falla("Falta en qué se gastó (concepto).");
-    const f = fecha(b.fecha, "Fecha", almacen.ahora());
+    const f = fecha(b.fecha || (compra0 && compra0.fecha) || undefined, "Fecha", almacen.ahora());
     const nro = nroDe(b.nro);
     // lo que carga el trabajador queda para que el dueño lo apruebe; lo que carga el dueño (app o su WhatsApp) va aprobado
     const esDueno = quien.rol === "dueño";
@@ -275,7 +303,7 @@ async function registrarGasto(almacen, b, quien) {
         const item = await itemDelProyecto(almacen, proy, b.item);
         const compra = await compraDelProyecto(almacen, proy, b.compra_id);
         const k = almacen.nuevaClave();
-        const comprobante = b.foto ? await subirFoto(almacen, p.wid, f, k, b.foto) : null;
+        const comprobante = b.foto ? await subirFoto(almacen, p.wid, f, k, b.foto) : (compra && compra.comprobante) || null;
         const g = { monto, monto_total: monto, fecha: f, concepto, proveedor: texto(b.proveedor, 120) || (compra && compra.proveedor) || null, items: items || null, factura,
             nro, item: item || null, compra_id: compra ? compra.compra_id : null,
             proyecto: proy ? proy.nombre : null, cid: proy ? proy.cid : null, pid: proy ? proy.pid : null, comprobante,
@@ -350,6 +378,26 @@ async function anular(almacen, b, quien) {
     });
 }
 
+/** Foto del comprobante de un movimiento ya cargado (fondo, devolución o gasto). No pisa una foto que ya está, salvo reemplazar: true. */
+async function adjuntarComprobante(almacen, b, quien) {
+    const p = await persona(almacen, b);
+    const tipo = NODO[b.tipo] || falla("tipo: deposito, devolucion o gasto.");
+    const k = id(b.id, "Movimiento");
+    if (!b.foto) falla("Falta la foto del comprobante.");
+    return C.unaVez(almacen, b.idempotencia, async () => {
+        const ruta = `caja_chica/${p.wid}/${tipo}/${k}`;
+        const x = await almacen.leer(ruta);
+        if (!x) falla("No existe ese movimiento.", 404);
+        if (x.comprobante && b.reemplazar !== true) falla("Ese movimiento ya tiene comprobante. Para cambiarlo, reemplazar: true.", 409);
+        const f = String(x.fecha || "").slice(0, 10) || fecha(null, "Fecha", almacen.ahora());
+        const url = await subirFoto(almacen, p.wid, f, `${k}-${almacen.ahora().toString(36)}`, b.foto);
+        const m = { [`${ruta}/comprobante`]: url, [`${ruta}/comprobante_agregado`]: { por: quien, fecha: almacen.ahora(), reemplazo: !!x.comprobante } };
+        if (tipo === "gastos" && x.credito_fiscal) m[`compras_facturadas/${k}/comprobante`] = url;
+        await almacen.actualizarVarios(m);
+        return { ok: true, id: k, tipo: b.tipo, worker_id: p.wid, nombre: p.nombre, comprobante: url };
+    });
+}
+
 // ------------------------------------------------------------------ link personal (mini app sin login)
 const hashToken = (t) => crypto.createHash("sha256").update(String(t)).digest("hex").slice(0, 40);
 const DIAS_LINK = 30;
@@ -395,7 +443,7 @@ async function porToken(almacen, token) {
 }
 
 const LECTURA = { estado, resumen, proyecto, links };
-const ESCRITURA = { crear_link: crearLink, revocar_link: revocarLink, entregar, devolver, registrar_gasto: registrarGasto, aprobar: (a, b, q) => decidir(a, b, q, true), rechazar: (a, b, q) => decidir(a, b, q, false), anular };
+const ESCRITURA = { crear_link: crearLink, revocar_link: revocarLink, entregar, devolver, registrar_gasto: registrarGasto, aprobar: (a, b, q) => decidir(a, b, q, true), rechazar: (a, b, q) => decidir(a, b, q, false), anular, adjuntar_comprobante: adjuntarComprobante };
 
 function atender(almacen, b, quienCrudo, viaPorDefecto) {
     return C.responder("rendiciones", async () => {

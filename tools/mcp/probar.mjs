@@ -1277,6 +1277,16 @@ prueba('rendición y liquidación por el conector: vista previa → confirmar co
     liq = await ok(ent, 'ver_liquidacion', B);
     assert.equal(liq.mano_de_obra.saldo, 2000); assert.equal(liq.rendicion.saldo, 296); assert.equal(liq.neto_a_pagar, 1704, 'el neto no cambia');
     assert.deepEqual(Object.keys(D.proyectos.cliDemo.proyDemo.licitaciones.LP.pagos), ['p1']);
+    // comprobante que faltaba: se pega después
+    const vr2 = await ok(ent, 'ver_rendicion', B);
+    const falta = vr2.sin_comprobante.find((x) => x.tipo === 'deposito' && x.monto === 800);
+    assert.ok(falta, JSON.stringify(vr2.sin_comprobante));
+    const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70]).toString('base64');
+    await ok(ent, 'adjuntar_comprobante', { tipo: 'deposito', worker_id: 'wPollo', id: falta.id, foto: { datos_base64: JPG } });
+    assert.ok(D.caja_chica.wPollo.depositos[falta.id].comprobante);
+    assert.equal((await ok(ent, 'adjuntar_comprobante', { tipo: 'deposito', worker_id: 'wPollo', id: falta.id, foto: { datos_base64: JPG } })).repetida, true, 'la misma foto otra vez: no hace nada');
+    const OTRA = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 1]).toString('base64');
+    assert.ok((await llamar(ent, 'adjuntar_comprobante', { tipo: 'deposito', worker_id: 'wPollo', id: falta.id, foto: { datos_base64: OTRA } })).error, 'otra foto no pisa la que está');
 });
 
 prueba('crear_licitacion y cambiar_estado_proyecto por el conector (proveedor buscado por nombre)', async () => {

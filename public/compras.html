@@ -9,7 +9,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
     <script src="/js/pdf-liquidacion.js?v=3"></script>
-    <script src="/js/pdf-rendicion.js?v=3"></script>
+    <script src="/js/pdf-rendicion.js?v=4"></script>
     
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-auth-compat.js"></script>
@@ -29,7 +29,7 @@
     </script>
     <script src="/js/firecache.js?v=7"></script>
     <script src="/js/auth-guard.js?v=4"></script>
-    <script src="/js/compras-api.js?v=1"></script>
+    <script src="/js/compras-api.js?v=4"></script>
     <script src="/js/versiones.js?v=1"></script>
     <script src="/js/operaciones-api.js?v=4"></script>
 
@@ -928,6 +928,8 @@
         });
     }
 
+    window._comprimirParaCompra = _comprimirParaCompra;   // también lo usa RubikComprobante (foto que faltaba)
+
     window.sendAIMessage = async function() {
         const input = document.getElementById('ai-user-input'); const text = input.value.trim();
         if(!text && window.aiImageStore.length === 0) return;
@@ -1036,7 +1038,8 @@ JSON REQUERIDO:
             snap.forEach(child => {
                 const key = child.key; const c = child.val();
                 if (!c || c.anulada) return;   // las anuladas quedan en el historial de la base, no en la lista
-                let docBtn = c.comprobante ? `<a href="${c.comprobante}" target="_blank" class="btn-main" style="padding:6px 10px; font-size:11px; background:var(--blue-light); color:var(--blue); text-decoration:none; width:auto;"><i class="ph-bold ph-image"></i> Foto</a>` : '';
+                let docBtn = c.comprobante ? `<a href="${c.comprobante}" target="_blank" class="btn-main" style="padding:6px 10px; font-size:11px; background:var(--blue-light); color:var(--blue); text-decoration:none; width:auto;"><i class="ph-bold ph-image"></i> Foto</a>`
+                    : c.compra_id ? `<button onclick="RubikComprobante.compra('${c.compra_id}')" class="btn-main" title="Falta la foto del comprobante: subila" style="padding:6px 10px; font-size:11px; background:rgba(255,149,0,0.12); color:var(--orange); border:1px solid var(--orange); cursor:pointer; width:auto;"><i class="ph-bold ph-camera"></i> Comprobante</button>` : '<span style="font-size:10px;color:var(--orange);font-weight:800;">Sin foto</span>';
                 let delBtn = `<button onclick="eliminarCompraIA('${key}', ${c.total || 0}, '${c.compra_id || ''}')" class="btn-main" style="padding:6px 10px; font-size:11px; background:rgba(255,59,48,0.1); color:var(--red); border:none; cursor:pointer; width:auto;"><i class="ph-bold ph-trash"></i></button>`;
 
                 cont.innerHTML += `<div class="pay-row" style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); padding:10px 0; gap:10px;">
@@ -1440,6 +1443,40 @@ window.repararVinculosBD = async function() {
 //  PLATA PARA GASTOS DEL PROYECTO (rendición de cuentas, functions/rendiciones)
 //  Distinto del anticipo: el anticipo es parte del contrato; esto se rinde con recibos.
 // ═══════════════════════════════════════════════════════
+/** La foto del comprobante que faltaba (compra del proyecto o movimiento de la rendición): se elige, se achica y la guarda el servidor. */
+window.RubikComprobante = (function () {
+    function elegir() {
+        return new Promise((ok) => {
+            const inp = document.createElement('input');
+            inp.type = 'file'; inp.accept = 'image/*,application/pdf';
+            inp.onchange = () => {
+                const f = inp.files && inp.files[0]; if (!f) return ok(null);
+                if (f.size > 8 * 1024 * 1024 && f.type === 'application/pdf') { alert('El PDF pesa más de 8 MB.'); return ok(null); }
+                const lector = new FileReader();
+                lector.onload = async () => {
+                    if (f.type === 'application/pdf') return ok(RubikCompras.dataUrlABase64(lector.result));
+                    ok(await window._comprimirParaCompra(lector.result));
+                };
+                lector.readAsDataURL(f);
+            };
+            inp.click();
+        });
+    }
+    async function compra(id) {
+        const foto = await elegir(); if (!foto) return;
+        try { await RubikCompras.adjuntarComprobante(id, foto); if (window.RubikRendProy) RubikRendProy.refrescar(); }
+        catch (e) { alert(e.message); }
+    }
+    async function rendicion(wid, tipo, id) {
+        const foto = await elegir(); if (!foto) return;
+        try {
+            await RubikOps.rendiciones('adjuntar_comprobante', { worker_id: wid, tipo, id, foto, idempotencia: 'app-comp-' + id + '-' + Date.now().toString(36) });
+            RubikRendProy.refrescar();
+        } catch (e) { alert(e.message); }
+    }
+    return { compra, rendicion };
+})();
+
 window.RubikRendProy = (function () {
     const fm = (n) => (Number(n) || 0).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1461,7 +1498,8 @@ window.RubikRendProy = (function () {
             const pend = m.tipo === 'gasto' && m.estado === 'pendiente', fuera = m.estado === 'rechazado' || m.estado === 'anulado';
             return `<div class="pay-row" style="${fuera ? 'opacity:.5;' : ''}align-items:flex-start;">
                 <span class="p-date" style="flex:1;">${esc(m.fecha)} - ${m.tipo === 'deposito' ? 'Entrega' : m.tipo === 'devolucion' ? 'Devolución' : 'Gasto'}: ${esc(m.concepto)}${m.proveedor ? ' (' + esc(m.proveedor) + ')' : ''}${m.nro ? ' · Nro ' + esc(m.nro) : ''}${m.item && m.item.desc ? ' · Ítem: ' + esc(m.item.desc) : ''}${m.compra_id ? ' · <span title="Ya cuenta en el proyecto como compra">compra vinculada</span>' : ''} · <b style="color:${color};">${esc(txt)}</b>
-                    ${m.comprobante ? ` <a href="${esc(m.comprobante)}" target="_blank" style="color:var(--blue);">📎</a>` : ''}
+                    ${m.comprobante ? ` <a href="${esc(m.comprobante)}" target="_blank" style="color:var(--blue);">📎${m.comprobante_de === 'compra' ? ' (de la compra)' : ''}</a>`
+                        : fuera ? '' : `<br><button onclick="RubikComprobante.rendicion('${esc(wid)}','${m.tipo}','${esc(m.id)}')" style="margin-top:4px;font-size:10px;background:rgba(255,149,0,.12);color:var(--orange);border:1px solid var(--orange);padding:3px 8px;border-radius:6px;font-weight:800;cursor:pointer;"><i class="ph-bold ph-camera"></i> Falta comprobante: subir</button>`}
                     ${pend ? `<br><button onclick="RubikRendProy.decidir('${esc(wid)}','${esc(m.id)}',true)" style="margin-top:4px;font-size:10px;background:rgba(52,199,89,.12);color:var(--green);border:1px solid var(--green);padding:3px 8px;border-radius:6px;font-weight:800;cursor:pointer;">Aprobar</button>
                         <button onclick="RubikRendProy.decidir('${esc(wid)}','${esc(m.id)}',false)" style="font-size:10px;background:rgba(255,59,48,.08);color:var(--red);border:1px solid var(--red);padding:3px 8px;border-radius:6px;font-weight:800;cursor:pointer;">Rechazar</button>` : ''}</span>
                 <div style="display:flex;align-items:center;gap:6px;"><span class="p-amt" style="color:${m.tipo === 'deposito' ? 'var(--green)' : 'var(--red)'};">${m.tipo === 'deposito' ? '+' : '-'}${fm(m.monto)}</span>
@@ -1469,7 +1507,7 @@ window.RubikRendProy = (function () {
         }).join('');
         return `<div style="border-top:1px solid var(--border);margin-top:12px;padding-top:10px;">
             <div onclick="RubikRendProy.alternar('${esc(wid)}')" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
-                <div style="font-size:11px;font-weight:800;color:var(--gray);text-transform:uppercase;">Rendición de compras (aparte de la mano de obra)${p.pendientes && p.pendientes.length ? ` <span style="color:var(--orange);">· ${p.pendientes.length} por aprobar</span>` : ''}</div>
+                <div style="font-size:11px;font-weight:800;color:var(--gray);text-transform:uppercase;">Rendición de compras (aparte de la mano de obra)${p.pendientes && p.pendientes.length ? ` <span style="color:var(--orange);">· ${p.pendientes.length} por aprobar</span>` : ''}${p.sin_comprobante && p.sin_comprobante.length ? ` <span style="color:var(--orange);">· ${p.sin_comprobante.length} sin comprobante</span>` : ''}</div>
                 <b style="font-size:12px;color:${s.a_favor === 'trabajador' ? 'var(--red)' : 'var(--text)'};">${saldoTxt}${s.a_favor ? ' Bs' : ''} <i class="ph-bold ph-caret-${ver ? 'up' : 'down'}"></i></b>
             </div>
             ${ver ? `<div class="bal-grid" style="margin-top:8px;">

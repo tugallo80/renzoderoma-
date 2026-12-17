@@ -6,6 +6,10 @@
  */
 const crypto = require("crypto");
 const C = require("../compras/api");
+const R = require("../rendiciones/api");
+
+const FOTO = { type: "object", properties: { datos_base64: { type: "string" }, mime: { type: "string" } }, required: ["datos_base64"],
+    description: "Foto o PDF del comprobante en base64 (JPG, PNG, WEBP o PDF, hasta 8 MB)." };
 
 const P_ID = { type: "string" };
 
@@ -37,6 +41,7 @@ module.exports = function crear({ falla, acotar }) {
                     a_nombre_de: { type: "string", maxLength: 160, description: "Opcional: a nombre de quién salió la factura (razón social del comprador). Queda en la nota." },
                     categoria: { type: "string", enum: C.CATEGORIAS, description: "Solo sin proyecto: gasto de funcionamiento del taller." },
                     idempotencia: { type: "string", description: "Opcional: id del mensaje o la foto de origen, para no duplicar si se repite el pedido." },
+                    foto: FOTO,
                 }, required: ["total"] },
                 annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
             },
@@ -54,6 +59,7 @@ module.exports = function crear({ falla, acotar }) {
                     items, items_referencia: items ? true : undefined, nota: nota || undefined,
                     pagado_con: e.medio_pago ? { medio: e.medio_pago, persona: e.pagado_por || undefined } : undefined,
                     categoria: e.categoria || undefined,
+                    foto: e.foto && e.foto.datos_base64 ? { datos_base64: e.foto.datos_base64, mime: e.foto.mime } : undefined,
                 };
                 const servicio = String(uid || "").startsWith("servicio:");
                 const quien = { uid: servicio ? null : uid, rol: servicio ? "oficina" : "dueño", nombre: servicio ? "Oficina (Kay)" : null, via: "agente" };
@@ -63,7 +69,38 @@ module.exports = function crear({ falla, acotar }) {
                 return Object.assign({ ok: true }, r.cuerpo, {
                     credito_fiscal: conFactura ? "sí (queda en Tesorería → Impuestos)" : "no (sin número de factura)",
                     aviso: r.cuerpo.repetida ? "Esa compra ya estaba registrada: no se volvió a cargar." : undefined,
+                    sin_comprobante: e.foto ? undefined : "Quedó SIN foto del comprobante: pegala después con adjuntar_comprobante (o desde la app, botón 📎).",
                 });
+            },
+        },
+        {
+            def: {
+                name: "adjuntar_comprobante",
+                title: "Pegar el comprobante que faltaba",
+                description: "Pega la foto (o PDF) del comprobante a algo YA cargado que no la tiene: una compra del proyecto (tipo compra, id = compra_id, "
+                    + "de rendicion_proyecto) o un movimiento de la rendición de un trabajador (tipo deposito | devolucion | gasto, worker_id e id, de ver_rendicion → sin_comprobante). "
+                    + "No pisa una foto que ya está, salvo reemplazar: true. No cambia montos. Kay lo hace con la foto que le mandan por WhatsApp.",
+                inputSchema: { type: "object", properties: {
+                    tipo: { type: "string", enum: ["compra", "deposito", "devolucion", "gasto"] },
+                    id: { type: "string", description: "compra_id, o id del movimiento de la rendición." },
+                    worker_id: { type: "string", description: "Solo para la rendición." },
+                    foto: FOTO,
+                    reemplazar: { type: "boolean" },
+                    idempotencia: { type: "string", minLength: 6, maxLength: 200 },
+                    registrado_por: { type: "object", properties: { rol: { type: "string" }, nombre: { type: "string" }, telefono: { type: "string" } } },
+                }, required: ["tipo", "id", "foto"] },
+                annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+            },
+            async correr(almacen, uid, e) {
+                const rp = e.registrado_por || {};
+                const quien = { uid, rol: rp.rol || "dueño", nombre: rp.nombre || null, telefono: rp.telefono || null, via: rp.rol ? "whatsapp" : "claude" };
+                const r = e.tipo === "compra"
+                    ? await C.atender(acotar(almacen, C.RUTAS), { accion: "adjuntar_comprobante", id: e.id, foto: e.foto, reemplazar: e.reemplazar === true }, quien)
+                    : await R.atender(acotar(almacen, R.RUTAS), { accion: "adjuntar_comprobante", worker_id: e.worker_id || falla("Falta worker_id."), tipo: e.tipo, id: e.id, foto: e.foto,
+                        reemplazar: e.reemplazar === true,
+                        idempotencia: e.idempotencia || `adjuntar-${e.tipo}-${e.id}-` + crypto.createHash("sha256").update(String(e.foto && e.foto.datos_base64 || "")).digest("hex").slice(0, 16) }, quien);
+                if (r.status !== 200) falla((r.cuerpo && r.cuerpo.error) || `no se pudo (${r.status})`);
+                return Object.assign({ ok: true }, r.cuerpo);
             },
         },
     ];

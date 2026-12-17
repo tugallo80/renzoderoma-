@@ -53,6 +53,7 @@
         dataUrlABase64,
         registrar: (datos) => llamar(Object.assign({ accion: 'registrar' }, datos)),
         anular: (id, motivo) => llamar({ accion: 'anular', id, motivo }),
+        adjuntarComprobante: (id, foto, reemplazar) => llamar({ accion: 'adjuntar_comprobante', id, foto, reemplazar: !!reemplazar }),   // la foto que faltaba
         balanceMensual: (mes) => llamar({ accion: 'balance_mensual', mes }),
         funcionamiento: (mes, meses) => llamar({ accion: 'funcionamiento', mes, meses }),   // gastos del taller (sin proyecto)
         balanceProyecto: (cid, pid) => llamar({ accion: 'balance_proyecto', cid, pid }),

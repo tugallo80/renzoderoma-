@@ -21,6 +21,7 @@
  *                     categoria?: alquiler|mantenimiento|herramientas|servicios|insumos|equipamiento|otros (gasto de funcionamiento del taller, sin proyecto)}
  *                    → {id, repetida, proveedor_id, resumen}
  *   anular           {id, motivo} → {ok, id}
+ *   adjuntar_comprobante {id, foto, reemplazar?} → la foto que faltaba (compra, historial_compras del proyecto y crédito fiscal)
  *   balance_mensual  {mes: "AAAA-MM"}   (el balance de un proyecto: functions/proyectos/finanzas.js); separa compras de proyectos,
  *                    funcionamiento (por categoría) y sin clasificar
  *   funcionamiento   {mes?, meses?} → gastos de funcionamiento del mes, total por categoría y los meses anteriores
@@ -365,6 +366,27 @@ async function anular(almacen, b, quienCrudo) {
     return { ok: true, id: b.id, resumen: resumen({ ...c, estado: "anulada" }) };
 }
 
+// ------------------------------------------------------------------ comprobante después
+/** La foto que faltaba de una compra ya registrada: queda en la compra, en su espejo del proyecto y en el crédito fiscal. No pisa
+ *  una foto que ya está, salvo reemplazar: true. */
+async function adjuntarComprobante(almacen, b, quienCrudo) {
+    const quien = limpiarQuien(quienCrudo);
+    if (!ID.test(String(b.id || ""))) falla("Compra inválida.");
+    const foto = leerFoto(b.foto);
+    if (!foto) falla("Falta la foto del comprobante.");
+    const c = await almacen.leer(`compras/${b.id}`);
+    if (!c) falla("No existe la compra.", 404);
+    if (c.comprobante && b.reemplazar !== true) falla("Esa compra ya tiene comprobante. Para cambiarlo, reemplazar: true.", 409);
+    const mes = c.mes || String(c.fecha || "").slice(0, 7) || hoyBolivia(almacen.ahora()).slice(0, 7);
+    const ruta = `compras/${mes}/${b.id}-${almacen.ahora().toString(36)}.${foto.ext}`;
+    const url = await almacen.subirArchivo(ruta, foto.buf, foto.mime, { token: crypto.randomUUID() });
+    const m = { [`compras/${b.id}/comprobante`]: { ruta, url }, [`compras/${b.id}/comprobante_agregado`]: { por: quien, fecha: almacen.ahora(), reemplazo: !!c.comprobante } };
+    if (c.factura) m[`compras_facturadas/${b.id}/comprobante`] = url;
+    if (c.proyecto) m[`proyectos/${c.proyecto.cid}/${c.proyecto.pid}/historial_compras/${b.id}/comprobante`] = url;
+    await almacen.actualizarVarios(m);
+    return { ok: true, id: b.id, comprobante: url, resumen: resumen(Object.assign({}, c, { comprobante: { ruta, url } })) };
+}
+
 // ------------------------------------------------------------------ balances (lectura)
 const enMes = (f, mes) => typeof f === "string" && f.slice(0, 7) === mes;
 const vivas = (o) => Object.entries(o || {}).filter(([, v]) => v && typeof v === "object" && v.estado !== "anulada" && !v.anulada);
@@ -567,6 +589,7 @@ async function atender(almacen, cuerpo, quien) {
             case "registrar": return { status: 200, cuerpo: await registrar(almacen, b, quien) };
             case "registrar_lote": return { status: 200, cuerpo: await registrarLote(almacen, b, quien) };
             case "anular": return { status: 200, cuerpo: await anular(almacen, b, quien) };
+            case "adjuntar_comprobante": return { status: 200, cuerpo: await adjuntarComprobante(almacen, b, quien) };
             case "balance_mensual": return { status: 200, cuerpo: await balanceMensual(almacen, b) };
             case "funcionamiento": return { status: 200, cuerpo: await funcionamiento(almacen, b) };
             case "actualizar_precios": return { status: 200, cuerpo: await actualizarPrecios(almacen, b, quien) };
