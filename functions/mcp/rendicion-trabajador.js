@@ -30,6 +30,8 @@ const CONFIRMAR = {
     confirmacion: { type: "string", maxLength: 300, description: "Lo que respondió el dueño al ver la vista previa (textual)." },
     idempotencia: IDEM, registrado_por: REGISTRADO_POR,
 };
+const FOTO = { type: "object", properties: { datos_base64: { type: "string" }, mime: { type: "string" } }, required: ["datos_base64"],
+    description: "Opcional: foto o PDF del comprobante en base64. Si no la tenés, se pega después con adjuntar_comprobante o en la app (📎)." };
 const NRO = { type: "string", maxLength: 60, description: "Número de transacción, comprobante o recibo: si ya está cargado, no se repite." };
 const FECHA = { type: "string", description: "AAAA-MM-DD (por defecto hoy)." };
 const MEDIO = { type: "string", enum: R.MEDIOS };
@@ -71,14 +73,16 @@ module.exports = function crear({ falla, acotar }) {
             def: {
                 name: "ver_rendicion",
                 title: "Ver la rendición de compras de un trabajador",
-                description: "SOLO LECTURA. Rendición de COMPRAS de un trabajador en un proyecto (la plata que se le dio para comprar; NO la mano de obra, que es la licitación): entregado, devuelto, rendido (gastos aprobados), por aprobar, SALDO y a favor de quién (\"a favor de Rubik\" = él devuelve; \"a favor del trabajador\" = Rubik le debe), y cada movimiento (fecha, monto, concepto, proveedor, nro, ítem, compra vinculada, comprobante). Para el neto con la mano de obra: ver_liquidacion.",
+                description: "SOLO LECTURA. Rendición de COMPRAS de un trabajador en un proyecto (la plata que se le dio para comprar; NO la mano de obra, que es la licitación): entregado, devuelto, rendido (gastos aprobados), por aprobar, SALDO y a favor de quién (\"a favor de Rubik\" = él devuelve; \"a favor del trabajador\" = Rubik le debe), y cada movimiento (fecha, monto, concepto, proveedor, nro, ítem, compra vinculada, comprobante), y sin_comprobante (lo que falta respaldar con foto). Para el neto con la mano de obra: ver_liquidacion.",
                 inputSchema: { type: "object", properties: Object.assign({}, BASE, { telefono: { type: "string", description: "En vez de worker_id." } }), required: ["cid", "pid"] },
                 annotations: { readOnlyHint: true },
             },
             async correr(almacen, uid, e) {
                 const r = await correr(R, almacen, "estado", { worker_id: e.worker_id, telefono: e.telefono, cid: e.cid, pid: e.pid }, null);
                 return { trabajador: r.nombre, worker_id: r.worker_id, proyecto: r.proyecto, saldo: r.saldo, totales: r.totales,
-                    movimientos: r.movimientos.map(({ por: _p, ...m }) => m), pendientes_de_aprobar: r.pendientes.length || undefined };
+                    movimientos: r.movimientos.map(({ por: _p, ...m }) => m), pendientes_de_aprobar: r.pendientes.length || undefined,
+                    sin_comprobante: r.sin_comprobante,
+                    aviso: r.sin_comprobante.length ? `Faltan ${r.sin_comprobante.length} comprobante(s): pedíselos al dueño y pegalos con adjuntar_comprobante.` : undefined };
             },
         },
         {
@@ -89,7 +93,7 @@ module.exports = function crear({ falla, acotar }) {
                 inputSchema: { type: "object", properties: Object.assign({}, BASE, {
                     tipo: { type: "string", enum: ["entrega", "devolucion"], description: "Por defecto entrega." },
                     monto: { type: "number", minimum: 0.01 }, fecha: FECHA, medio: MEDIO, nro: NRO,
-                    concepto: { type: "string", maxLength: 200, description: "Ej. \"Para materiales del carrito\"." },
+                    concepto: { type: "string", maxLength: 200, description: "Ej. \"Para materiales del carrito\"." }, foto: FOTO,
                 }, CONFIRMAR), required: ["worker_id", "cid", "pid", "monto", "idempotencia", "registrado_por"] },
                 annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
             },
@@ -105,21 +109,24 @@ module.exports = function crear({ falla, acotar }) {
             def: {
                 name: "registrar_gasto_rendicion",
                 title: "Registrar un gasto rendido (rendición de compras)",
-                description: "Registra un GASTO que el trabajador rindió de la plata para compras (fecha, proveedor, concepto, monto, nro del comprobante o factura), opcionalmente vinculado a un ÍTEM del presupuesto (item: id o n) y a una COMPRA del proyecto ya cargada (compra_id, de ver_cobros_proyecto → proveedores): vinculado a una compra, no se suma dos veces al costo del proyecto. Lo que carga el dueño queda aprobado. Vista previa → sí del dueño → confirmar: true con la firma. Si el nro ya está cargado, no se repite. La foto de la factura se carga en la app o la manda el trabajador por WhatsApp.",
+                description: "Registra un GASTO que el trabajador rindió de la plata para compras (fecha, proveedor, concepto, monto, nro del comprobante o factura), opcionalmente vinculado a un ÍTEM del presupuesto (item: id o n) y a una COMPRA del proyecto ya cargada (compra_id, de ver_cobros_proyecto → proveedores): vinculado a una compra, no se suma dos veces al costo del proyecto, y con compra_id y SIN monto, el monto, la fecha, el proveedor y la foto salen de la compra (rendir una compra ya cargada; compra_id de rendicion_proyecto). Lo que carga el dueño queda aprobado. Vista previa → sí del dueño → confirmar: true con la firma. Si el nro ya está cargado, no se repite. La foto: foto, o después con adjuntar_comprobante o en la app (📎).",
                 inputSchema: { type: "object", properties: Object.assign({}, BASE, {
                     monto: { type: "number", minimum: 0.01 }, concepto: { type: "string", maxLength: 200 }, proveedor: { type: "string", maxLength: 120 },
                     fecha: FECHA, nro: NRO,
                     item: { type: "string", description: "Opcional: id o n del ítem del presupuesto (ver_presupuesto)." },
                     compra_id: { type: "string", description: "Opcional: id de la compra del proyecto que es este gasto." },
                     factura: { type: "object", properties: { nit: { type: "string" }, nro: { type: "string" }, razon_social: { type: "string" } }, description: "Opcional: si hay factura (para el crédito fiscal)." },
-                }, CONFIRMAR), required: ["worker_id", "cid", "pid", "monto", "concepto", "idempotencia", "registrado_por"] },
+                    foto: FOTO,
+                }, CONFIRMAR), required: ["worker_id", "cid", "pid", "idempotencia", "registrado_por"] },
                 annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
             },
             async correr(almacen, uid, e) {
+                if (!e.compra_id && !(e.monto > 0)) falla("Falta el monto (o compra_id para rendir una compra ya cargada).");
+                if (!e.compra_id && !String(e.concepto || "").trim()) falla("Falta el concepto.");
                 return previaYConfirmar(almacen, uid, e, "registrar_gasto", (est) => ({
-                    trabajador: est.nombre, proyecto: est.proyecto, que: "GASTO rendido", monto: e.monto, concepto: e.concepto, proveedor: e.proveedor || null,
+                    trabajador: est.nombre, proyecto: est.proyecto, que: "GASTO rendido", monto: e.monto || "el de la compra", concepto: e.concepto || "el de la compra", con_foto: !!e.foto, proveedor: e.proveedor || null,
                     fecha: e.fecha || "hoy", nro: R.nroDe(e.nro), item: e.item || null, compra_id: e.compra_id || null, factura: e.factura || null,
-                    efecto: `El saldo de la rendición baja Bs ${R.fmBs(e.monto)}.` }));
+                    efecto: e.monto ? `El saldo de la rendición baja Bs ${R.fmBs(e.monto)}.` : "El saldo de la rendición baja lo que dice la compra." }));
             },
         },
         {

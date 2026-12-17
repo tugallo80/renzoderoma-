@@ -546,6 +546,12 @@ const ACCIONES = {
         descripcion: "Anula una compra (no se borra; resta del gasto del proyecto y marca la factura) { id, motivo, registrado_por }.",
         ejecutar: (p) => compras("anular", p),
     },
+    compra_adjuntar_comprobante: {
+        soloLectura: false,
+        descripcion: "Pega la foto del comprobante que faltaba a una compra ya registrada { id (compra_id, de rubik_rendicion_proyecto), foto: {datos_base64}, reemplazar?, registrado_por }. "
+            + "Queda en la compra, en el gasto del proyecto y en el crédito fiscal. Si ya tiene foto no la pisa (reemplazar: true para cambiarla).",
+        ejecutar: (p) => compras("adjuntar_comprobante", p),
+    },
     gastos_funcionamiento: {
         soloLectura: true,
         descripcion: "Gastos de funcionamiento del taller (alquiler, mantenimiento, herramientas, servicios) de un mes { mes?: \"AAAA-MM\", meses?: 6 } "
@@ -699,6 +705,11 @@ const ACCIONES = {
         descripcion: "Registra un gasto rendido con su recibo { idempotencia, worker_id | telefono, monto, concepto, fecha?, cid?, pid?, proveedor?, nro? (de la transacción o comprobante: si ya está, no se repite), item? (id o n del ítem del presupuesto), compra_id? (la compra del proyecto que es este gasto: no se cuenta dos veces), foto?: {datos_base64}, registrado_por: {rol, nombre, telefono} }. "
             + "Si lo manda el trabajador (rol distinto de dueño) queda PENDIENTE hasta que el dueño lo apruebe; si lo carga el dueño, aprobado. Con proyecto, al aprobarse cuenta como gasto del proyecto.",
         ejecutar: (p) => rendiciones("registrar_gasto", p),
+    },
+    rendicion_adjuntar_comprobante: {
+        soloLectura: false,
+        descripcion: "Pega la foto del comprobante que faltaba a un movimiento de la rendición { idempotencia, worker_id | telefono, tipo: deposito|devolucion|gasto, id (de rendicion_estado → sin_comprobante), foto: {datos_base64}, reemplazar?, registrado_por }.",
+        ejecutar: (p) => rendiciones("adjuntar_comprobante", p),
     },
     rendicion_aprobar: {
         soloLectura: false,

@@ -26,7 +26,7 @@ const MAX_IMG = 12 * 1024 * 1024;
 const IMG_OK = /^https:\/\/(firebasestorage\.googleapis\.com|storage\.googleapis\.com)\//;
 
 const RUTAS = [/^proyectos\/[^/]+\/[^/]+\/(nombre|licitaciones\/[^/]+|presupuesto|presupuesto\/items|presupuesto\/versiones|monto_cierre|artes_data)$/, /^clientes\/[^/]+\/nombre$/,
-    /^caja_chica\/[^/]+$/, /^personal$/, /^personal\/[^/]+\/(nombre|telefono)$/,   // rendición
+    /^caja_chica\/[^/]+$/, /^personal$/, /^personal\/[^/]+\/(nombre|telefono)$/, /^proyectos\/[^/]+\/[^/]+\/historial_compras$/,   // rendición (foto de la compra vinculada)
     /^proyectos$/];   // consolidado del contratista (todos sus contratos)
 const ARCHIVOS = [/^documentos\/[^/]+\/[^/]+\/[A-Za-z0-9_.-]+\.pdf$/, /^documentos\/(rendiciones|contratistas)\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\.pdf$/];
 

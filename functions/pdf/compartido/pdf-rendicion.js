@@ -66,7 +66,9 @@
                 startY: y + 4, head: [['Fecha', 'Tipo', 'Concepto', 'Proyecto', 'Estado', 'Monto']],
                 body: movs.map(function (m) {
                     var signo = m.tipo === 'deposito' ? '+ ' : '- ';
-                    return [fechaBo(m.fecha), m.tipo === 'deposito' ? 'Entrega' : m.tipo === 'devolucion' ? 'Devolución' : 'Gasto', limpio(m.concepto) + (m.proveedor ? ' (' + limpio(m.proveedor) + ')' : ''),
+                    var falta = !m.comprobante && m.estado !== 'anulado' && m.estado !== 'rechazado' && (m.tipo === 'gasto' || m.nro || !m.liquidacion);
+                    return [fechaBo(m.fecha), m.tipo === 'deposito' ? 'Entrega' : m.tipo === 'devolucion' ? 'Devolución' : 'Gasto', limpio(m.concepto) + (m.proveedor ? ' (' + limpio(m.proveedor) + ')' : '')
+                        + (m.nro ? ' · Nro ' + limpio(m.nro) : '') + (falta ? '\nSIN COMPROBANTE' : ''),
                         limpio(m.proyecto || 'General'), ESTADOS[m.estado] || m.estado, signo + fM(m.monto) + ' Bs'];
                 }),
                 theme: 'striped', headStyles: { fillColor: [52, 199, 89] }, styles: { fontSize: 8, overflow: 'linebreak' }, margin: { left: mL, right: mR },
@@ -75,6 +77,7 @@
                     if (d.section !== 'body') return;
                     var m = movs[d.row.index];
                     if (m && (m.estado === 'rechazado' || m.estado === 'anulado')) d.cell.styles.textColor = [160, 160, 160];
+                    else if (d.column.index === 2 && /SIN COMPROBANTE$/.test(String(d.cell.raw || ''))) d.cell.styles.textColor = [200, 60, 0];
                     else if (d.column.index === 5) d.cell.styles.textColor = m && m.tipo === 'deposito' ? [0, 120, 40] : [200, 40, 40];
                 },
             });
@@ -88,6 +91,19 @@
         doc.text(e.proyecto ? 'Solo la plata para gastos de este proyecto. Los gastos rechazados o anulados no cuentan.'
             : 'Los gastos rechazados o anulados no cuentan. El saldo es de toda la cuenta, no solo del periodo.', mL, y);
         doc.setTextColor(0, 0, 0);
+        var faltan = e.sin_comprobante || [];
+        if (faltan.length) {
+            y += 8;
+            if (y > 260) { doc.addPage(); y = 20; }
+            doc.setFontSize(10); doc.setFont('helvetica', 'bold'); doc.setTextColor(200, 60, 0);
+            doc.text('FALTAN ' + faltan.length + ' COMPROBANTE' + (faltan.length === 1 ? '' : 'S') + ' (pedirlos y subirlos en la app, botón Comprobante):', mL, y);
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+            faltan.forEach(function (f) {
+                y += 5; if (y > 285) { doc.addPage(); y = 20; }
+                doc.text('• ' + fechaBo(f.fecha) + ' — ' + limpio(f.concepto).substring(0, 70) + ' — ' + fM(f.monto) + ' Bs', mL + 2, y);
+            });
+            doc.setTextColor(0, 0, 0);
+        }
 
         // ── 3. Recibos ──
         var conRecibo = movs.filter(function (m) { return m.comprobante && m.estado !== 'anulado'; });
