@@ -90,7 +90,10 @@
     <div id="resultado" style="display:none">
         <div class="caja">
             <div id="resumen"></div>
-            <button class="btn verde" id="btnSeguros" style="margin-top:12px" onclick="pegarSeguros()">Pegar todos los seguros</button>
+            <div id="planIA" class="chico" style="margin-top:10px"></div>
+            <button class="btn" id="btnIA" style="margin-top:12px" onclick="ordenarConIA()">Que la IA ordene el resto</button>
+            <button class="btn verde" id="btnTodo" style="margin-top:10px" onclick="aplicarTodo()">Aplicar todo</button>
+            <button class="btn sec" id="btnSeguros" style="margin-top:10px" onclick="pegarSeguros()">Pegar solo los seguros</button>
         </div>
         <div class="pestanas" id="pestanas"></div>
         <div id="lista"></div>
@@ -260,10 +263,43 @@
         $('resumen').innerHTML = `<div class="dato">${r.total} archivos</div>
             <div>✅ ${r.seguros} seguros · 🟠 ${r.con_dudas} con dudas · ❓ ${r.sin_registro} no están cargados · 📎 ${r.aplicados} pegados</div>`;
         $('btnSeguros').style.display = r.seguros ? '' : 'none';
-        $('btnSeguros').textContent = r.seguros === 1 ? 'Pegar el seguro' : `Pegar los ${r.seguros} seguros`;
+        $('btnSeguros').textContent = r.seguros === 1 ? 'Pegar solo el seguro' : `Pegar solo los ${r.seguros} seguros`;
+        const pend = pendientesIA(), plan = planTodo();
+        $('btnIA').style.display = pend.length ? '' : 'none';
+        $('btnIA').textContent = `Que la IA ordene ${pend.length === 1 ? 'el que falta' : 'los ' + pend.length + ' que faltan'} (dudas y no cargados)`;
+        $('btnTodo').style.display = plan.total ? '' : 'none';
+        $('btnTodo').textContent = `Aplicar todo (${plan.total})`;
+        $('planIA').innerHTML = plan.total ? `Se va a: pegar <b>${plan.pegar}</b> fotos · registrar <b>${plan.compras}</b> compras (${bs(plan.bsCompras)}) · registrar <b>${plan.pagos}</b> pagos a trabajadores (${bs(plan.bsPagos)})`
+            + (plan.nada ? ` · <b>${plan.nada}</b> quedan para que decidas vos` : '') : '';
         $('pestanas').innerHTML = Object.entries(GRUPOS).map(([k, g]) => `<button class="${k === pestana ? 'on' : ''}" onclick="verPestana('${k}')">${g.t} (${datos.archivos.filter(g.f).length})</button>`).join('');
         const lista = datos.archivos.filter(GRUPOS[pestana].f);
         $('lista').innerHTML = lista.length ? lista.map(tarjeta).join('') : '<div class="caja chico">Nada acá.</div>';
+    }
+
+    const esPend = (a) => a.estado === 'leido' && a.lectura && a.lectura.es_comprobante && !(a.candidatos[0] && a.candidatos[0].confianza === 'segura');
+    function pendientesIA() { return datos ? datos.archivos.filter((a) => esPend(a) && !a.propuesta) : []; }
+    function planTodo() {
+        const p = { pegar: 0, compras: 0, pagos: 0, nada: 0, bsCompras: 0, bsPagos: 0, total: 0, lista: [] };
+        if (!datos) return p;
+        datos.archivos.forEach((a) => {
+            if (a.estado !== 'leido') return;
+            const monto = (a.lectura && a.lectura.monto) || 0;
+            if (a.candidatos[0] && a.candidatos[0].confianza === 'segura') { p.pegar++; p.lista.push({ a, tipo: 'aplicar', destino: a.candidatos[0].destino }); return; }
+            const q = a.propuesta;
+            if (!q || !esPend(a)) return;
+            if (q.accion === 'pegar') { p.pegar++; p.lista.push({ a, tipo: 'ejecutar' }); }
+            else if (q.accion === 'registrar_compra') { p.compras++; p.bsCompras += monto; p.lista.push({ a, tipo: 'ejecutar' }); }
+            else if (q.accion === 'registrar_pago') { p.pagos++; p.bsPagos += monto; p.lista.push({ a, tipo: 'ejecutar' }); }
+            else p.nada++;
+        });
+        p.total = p.lista.length;
+        return p;
+    }
+    function textoPropuesta(q) {
+        if (q.accion === 'pegar') return 'Pegar en: ' + descDestino(q.resumen);
+        if (q.accion === 'registrar_compra') return `<b>Registrar compra</b> ${q.proyecto ? 'en ' + esc(q.proyecto) : '(gasto del taller: ' + esc(q.categoria) + ')'}${q.proveedor ? ' · ' + esc(q.proveedor) : ''}${q.nota ? '<div class="chico">' + esc(q.nota) + '</div>' : ''}`;
+        if (q.accion === 'registrar_pago') return `<b>Registrar pago</b> a ${esc(q.trabajador)} · ${esc(q.proyecto)} · ${esc(q.concepto)}`;
+        return '<b>No sé a qué corresponde</b>: decidilo vos.';
     }
 
     function tarjeta(a) {
@@ -282,6 +318,11 @@
                 <button class="btn ${c.confianza === 'segura' ? 'verde' : 'sec'}" style="margin-top:8px" onclick="pegar('${a.sha}', ${i})">Pegar aquí</button></div>`).join('');
         } else if (a.estado === 'leido' && l.es_comprobante) {
             acciones = `<div class="chico" style="margin-top:8px">No encontré esta compra o pago en la app. Mandásela a Kay para que la registre, o cargala en Compras.</div>`;
+        }
+        if (a.propuesta && a.estado !== 'aplicado') {
+            acciones = `<div class="cand ${a.propuesta.accion === 'nada' ? 'dudosa' : 'segura'}"><span class="etq ${a.propuesta.accion === 'nada' ? 'dudosa' : 'segura'}">IA propone</span>${esc(a.propuesta.por_que || '')}
+                <div>${textoPropuesta(a.propuesta)}</div>${a.propuesta.accion === 'nada' ? '' : `<button class="btn verde" style="margin-top:8px" onclick="ejecutarUno('${a.sha}')">Aplicar</button>`}</div>`
+                + (a.candidatos.length ? '<details><summary>Ver otras opciones</summary>' + acciones + '</details>' : '');
         }
         const descartar = a.estado === 'aplicado' ? '' : a.estado === 'descartado'
             ? `<button class="btn sec" style="margin-top:8px" onclick="descartar('${a.sha}', true)">Volver a la lista</button>`
@@ -321,6 +362,49 @@
         }
         b.disabled = false;
         alert(`Pegadas: ${ok}` + (mal ? ` · no se pudieron: ${mal}` : ''));
+        await abrir(loteActual);
+    };
+    window.ordenarConIA = async () => {
+        const pend = pendientesIA();
+        if (!pend.length) return;
+        const b = $('btnIA'); b.disabled = true;
+        let n = 0, mal = 0;
+        const cola = pend.slice();
+        async function trabajador() {
+            while (cola.length) {
+                const a = cola.shift();
+                try { await api({ accion: 'proponer', lote: loteActual, sha: a.sha }); } catch (e) { mal++; }
+                n++; b.textContent = `La IA está ordenando ${n} de ${pend.length}…`;
+            }
+        }
+        let candado = null;
+        try { if ('wakeLock' in navigator) candado = await navigator.wakeLock.request('screen'); } catch (e) { /* nada */ }
+        await Promise.all([trabajador(), trabajador(), trabajador()]);
+        try { if (candado) await candado.release(); } catch (e) { /* nada */ }
+        b.disabled = false;
+        if (mal) alert(`${mal} no se pudieron ordenar; tocá de nuevo el botón para reintentarlos.`);
+        pestana = 'dudas';
+        await abrir(loteActual);
+    };
+    window.ejecutarUno = async (sha) => {
+        try { await api({ accion: 'ejecutar', lote: loteActual, sha }); await abrir(loteActual); } catch (e) { alert(e.message); }
+    };
+    window.aplicarTodo = async () => {
+        const plan = planTodo();
+        if (!plan.total) return;
+        if (!confirm(`¿Aplico todo?\n\n• Pegar ${plan.pegar} fotos\n• Registrar ${plan.compras} compras (${bs(plan.bsCompras)})\n• Registrar ${plan.pagos} pagos a trabajadores (${bs(plan.bsPagos)})\n\nNo borra fotos que ya estén y no duplica nada.`)) return;
+        const b = $('btnTodo'); b.disabled = true;
+        let ok = 0; const errores = [];
+        for (const x of plan.lista) {
+            b.textContent = `Aplicando ${ok + errores.length + 1} de ${plan.total}…`;
+            try {
+                if (x.tipo === 'aplicar') await api({ accion: 'aplicar', lote: loteActual, sha: x.a.sha, destino: x.destino });
+                else await api({ accion: 'ejecutar', lote: loteActual, sha: x.a.sha });
+                ok++;
+            } catch (e) { errores.push(((x.a.lectura && x.a.lectura.monto) ? bs(x.a.lectura.monto) + ' ' : '') + (x.a.origen.nombre || '') + ': ' + e.message); }
+        }
+        b.disabled = false;
+        alert(`Listo: ${ok} aplicados.` + (errores.length ? `\n\nNo se pudieron ${errores.length}:\n` + errores.slice(0, 10).join('\n') : ''));
         await abrir(loteActual);
     };
     window.descartar = async (sha, deshacer) => {

@@ -6,7 +6,7 @@ const { onRequest } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
 const { crearAlmacen } = require("../agente/almacen");
 const { atender, RUTAS, ARCHIVOS } = require("./api");
-const { lectorClaude } = require("./lector");
+const { lectorClaude, proponerClaude } = require("./lector");
 
 function modulosPara(quien) {
     const { almacenCompras } = require("../compras");
@@ -23,7 +23,7 @@ function modulosPara(quien) {
 
 /** Lo mismo que la API, para el conector (MCP): la IA solo se usa en "leer". */
 function servicio(anthropicKey, quien) {
-    return (b) => atender(crearAlmacen(admin, RUTAS, ARCHIVOS), b, quien, { leer: lectorClaude(anthropicKey), modulos: modulosPara(quien) });
+    return (b) => atender(crearAlmacen(admin, RUTAS, ARCHIVOS), b, quien, { leer: lectorClaude(anthropicKey), proponer: proponerClaude(anthropicKey), modulos: modulosPara(quien) });
 }
 
 function crearApi({ requireAuth, applyCors, ANTHROPIC_API_KEY }) {
