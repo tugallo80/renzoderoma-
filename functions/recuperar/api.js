@@ -317,6 +317,8 @@ function limpiarPropuesta(x, cands, ctx) {
     const por_que = texto(p.por_que, 200) || null;
     if (p.accion === "pegar") {
         const i = Number(p.candidato);
+        // ya cargado y con su foto: no hay nada que hacer (no se pisa la foto que tiene)
+        if (Number.isInteger(i) && cands[i] && cands[i].tiene_foto) return { accion: "ya_estaba", destino: cands[i].destino, resumen: cands[i], por_que };
         if (Number.isInteger(i) && cands[i]) return { accion: "pegar", destino: cands[i].destino, resumen: cands[i], por_que };
     }
     const proy = ctx.proyectos.find((q) => q.cid === p.cid && q.pid === p.pid);
@@ -357,6 +359,10 @@ async function ejecutar(almacen, b, quien, deps) {
     if (!a) falla("No existe ese archivo.", 404);
     if (a.aplicado) return { ok: true, ya_aplicado: true, destino: a.aplicado.destino };
     const p = a.propuesta || falla("No hay propuesta para este archivo.");
+    if (p.accion === "ya_estaba" || (p.accion === "pegar" && p.resumen && p.resumen.tiene_foto)) {
+        await almacen.actualizar(`recuperar/${lote}/archivos/${sha}`, { aplicado: { destino: JSON.parse(JSON.stringify(p.destino)), ya_estaba: true, por: quien, fecha: almacen.ahora() } });
+        return { ok: true, sha, destino: p.destino, ya_estaba: true };
+    }
     if (p.accion === "pegar") return aplicar(almacen, { lote, sha, destino: p.destino }, quien, deps);
     if (p.accion === "nada") falla("La IA no propuso nada para este archivo: decidilo vos.");
     const L = a.lectura || {};

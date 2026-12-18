@@ -190,6 +190,14 @@ prueba('la IA propone y el dueño ejecuta: pegar en un candidato, registrar comp
     const pago = D.proyectos.cliA.proyA.licitaciones.lic1.pagos[rp.destino.pago];
     assert.equal(pago.monto, 300); assert.equal(pago.nro, '478000001'); assert.ok(pago.comprobante);
     assert.equal(ok(await api({ accion: 'ver', lote })).resumen.aplicados, 3);
+    D.compras.c1.comprobante = { url: 'https://x/y.jpg' };
+    // la IA elige uno que ya tiene foto: queda como 'ya estaba' y ejecutar solo lo archiva
+    armar.decidir = () => ({ accion: 'pegar', candidato: 0 });
+    const sa = ok(await api({ accion: 'leer', lote, foto: foto('a') })).sha;
+    assert.equal(ok(await api({ accion: 'proponer', lote, sha: sa })).propuesta.accion, 'ya_estaba');
+    const antes = JSON.stringify(D.compras.c1);
+    assert.equal(ok(await api({ accion: 'ejecutar', lote, sha: sa })).ya_estaba, true);
+    assert.equal(JSON.stringify(D.compras.c1), antes, 'no toca la compra');
     armar.decidir = null;
 });
 
