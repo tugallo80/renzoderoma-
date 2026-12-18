@@ -270,6 +270,7 @@
         $('btnTodo').style.display = plan.total ? '' : 'none';
         $('btnTodo').textContent = `Aplicar todo (${plan.total})`;
         $('planIA').innerHTML = plan.total ? `Se va a: pegar <b>${plan.pegar}</b> fotos · registrar <b>${plan.compras}</b> compras (${bs(plan.bsCompras)}) · registrar <b>${plan.pagos}</b> pagos a trabajadores (${bs(plan.bsPagos)})`
+            + (plan.yaEstaban ? ` · <b>${plan.yaEstaban}</b> ya estaban completos (solo se archivan)` : '')
             + (plan.nada ? ` · <b>${plan.nada}</b> quedan para que decidas vos` : '') : '';
         $('pestanas').innerHTML = Object.entries(GRUPOS).map(([k, g]) => `<button class="${k === pestana ? 'on' : ''}" onclick="verPestana('${k}')">${g.t} (${datos.archivos.filter(g.f).length})</button>`).join('');
         const lista = datos.archivos.filter(GRUPOS[pestana].f);
@@ -279,7 +280,7 @@
     const esPend = (a) => a.estado === 'leido' && a.lectura && a.lectura.es_comprobante && !(a.candidatos[0] && a.candidatos[0].confianza === 'segura');
     function pendientesIA() { return datos ? datos.archivos.filter((a) => esPend(a) && !a.propuesta) : []; }
     function planTodo() {
-        const p = { pegar: 0, compras: 0, pagos: 0, nada: 0, bsCompras: 0, bsPagos: 0, total: 0, lista: [] };
+        const p = { pegar: 0, compras: 0, pagos: 0, nada: 0, yaEstaban: 0, bsCompras: 0, bsPagos: 0, total: 0, lista: [] };
         if (!datos) return p;
         datos.archivos.forEach((a) => {
             if (a.estado !== 'leido') return;
@@ -287,7 +288,8 @@
             if (a.candidatos[0] && a.candidatos[0].confianza === 'segura') { p.pegar++; p.lista.push({ a, tipo: 'aplicar', destino: a.candidatos[0].destino }); return; }
             const q = a.propuesta;
             if (!q || !esPend(a)) return;
-            if (q.accion === 'pegar') { p.pegar++; p.lista.push({ a, tipo: 'ejecutar' }); }
+            if (yaEstaba(q)) { p.yaEstaban++; p.lista.push({ a, tipo: 'ejecutar' }); }
+            else if (q.accion === 'pegar') { p.pegar++; p.lista.push({ a, tipo: 'ejecutar' }); }
             else if (q.accion === 'registrar_compra') { p.compras++; p.bsCompras += monto; p.lista.push({ a, tipo: 'ejecutar' }); }
             else if (q.accion === 'registrar_pago') { p.pagos++; p.bsPagos += monto; p.lista.push({ a, tipo: 'ejecutar' }); }
             else p.nada++;
@@ -295,7 +297,9 @@
         p.total = p.lista.length;
         return p;
     }
+    const yaEstaba = (q) => q.accion === 'ya_estaba' || (q.accion === 'pegar' && q.resumen && q.resumen.tiene_foto);
     function textoPropuesta(q) {
+        if (yaEstaba(q)) return '<b>Ya estaba cargado y con su foto</b>: no hace falta nada (se archiva). ' + descDestino(q.resumen);
         if (q.accion === 'pegar') return 'Pegar en: ' + descDestino(q.resumen);
         if (q.accion === 'registrar_compra') return `<b>Registrar compra</b> ${q.proyecto ? 'en ' + esc(q.proyecto) : '(gasto del taller: ' + esc(q.categoria) + ')'}${q.proveedor ? ' · ' + esc(q.proveedor) : ''}${q.nota ? '<div class="chico">' + esc(q.nota) + '</div>' : ''}`;
         if (q.accion === 'registrar_pago') return `<b>Registrar pago</b> a ${esc(q.trabajador)} · ${esc(q.proyecto)} · ${esc(q.concepto)}`;
@@ -311,7 +315,7 @@
                <div class="chico">${esc(l.beneficiario || l.emisor || '')}${l.detalle ? ' — ' + esc(l.detalle) : ''}</div>`;
         const nota = a.origen.texto ? `<div class="chico">💬 “${esc(a.origen.texto)}”</div>` : '';
         let acciones = '';
-        if (a.estado === 'aplicado') acciones = `<div class="ok" style="margin-top:8px">Pegado ✔</div>`;
+        if (a.estado === 'aplicado') acciones = `<div class="ok" style="margin-top:8px">${a.aplicado && a.aplicado.ya_estaba ? 'Ya estaba completo ✔' : a.aplicado && a.aplicado.registrado ? 'Registrado ✔' : 'Pegado ✔'}</div>`;
         else if (a.candidatos.length) {
             acciones = a.candidatos.map((c, i) => `<div class="cand ${c.confianza}"><span class="etq ${c.confianza}">${c.confianza}</span>${esc(c.motivos.join(', '))}
                 <div>${descDestino(c)}</div>
@@ -321,7 +325,7 @@
         }
         if (a.propuesta && a.estado !== 'aplicado') {
             acciones = `<div class="cand ${a.propuesta.accion === 'nada' ? 'dudosa' : 'segura'}"><span class="etq ${a.propuesta.accion === 'nada' ? 'dudosa' : 'segura'}">IA propone</span>${esc(a.propuesta.por_que || '')}
-                <div>${textoPropuesta(a.propuesta)}</div>${a.propuesta.accion === 'nada' ? '' : `<button class="btn verde" style="margin-top:8px" onclick="ejecutarUno('${a.sha}')">Aplicar</button>`}</div>`
+                <div>${textoPropuesta(a.propuesta)}</div>${a.propuesta.accion === 'nada' ? '' : `<button class="btn verde" style="margin-top:8px" onclick="ejecutarUno('${a.sha}')">${yaEstaba(a.propuesta) ? 'Archivar' : 'Aplicar'}</button>`}</div>`
                 + (a.candidatos.length ? '<details><summary>Ver otras opciones</summary>' + acciones + '</details>' : '');
         }
         const descartar = a.estado === 'aplicado' ? '' : a.estado === 'descartado'
@@ -392,7 +396,7 @@
     window.aplicarTodo = async () => {
         const plan = planTodo();
         if (!plan.total) return;
-        if (!confirm(`¿Aplico todo?\n\n• Pegar ${plan.pegar} fotos\n• Registrar ${plan.compras} compras (${bs(plan.bsCompras)})\n• Registrar ${plan.pagos} pagos a trabajadores (${bs(plan.bsPagos)})\n\nNo borra fotos que ya estén y no duplica nada.`)) return;
+        if (!confirm(`¿Aplico todo?\n\n• Pegar ${plan.pegar} fotos\n• Registrar ${plan.compras} compras (${bs(plan.bsCompras)})\n• Registrar ${plan.pagos} pagos a trabajadores (${bs(plan.bsPagos)})\n• Archivar ${plan.yaEstaban} que ya estaban completos\n\nNo borra fotos que ya estén y no duplica nada.`)) return;
         const b = $('btnTodo'); b.disabled = true;
         let ok = 0; const errores = [];
         for (const x of plan.lista) {
