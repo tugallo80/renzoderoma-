@@ -211,6 +211,24 @@ prueba('el mismo archivo del chat subido desde otro aparato cuenta una vez', asy
     assert.equal(ok(await api({ accion: 'ver', lote })).resumen.total, 1);
 });
 
+prueba('decidir (Claude por el conector): pegar por destino, registrar, inválida no hace nada, descartar', async () => {
+    const { api, alm } = armar(LECT);
+    const { lote } = ok(await api({ accion: 'crear_lote' }));
+    const sb = ok(await api({ accion: 'leer', lote, foto: foto('b') })).sha;
+    const se = ok(await api({ accion: 'leer', lote, foto: foto('e') })).sha;
+    const sf = ok(await api({ accion: 'leer', lote, foto: foto('g') })).sha;
+    const s1 = ok(await api({ accion: 'leer', lote, foto: foto('a') })).sha;
+    const r = ok(await api({ accion: 'decidir', lote, sha: sb, decision: { accion: 'pegar', destino: { tipo: 'compra', id: 'c3' } } }));
+    assert.deepEqual(r.destino, { tipo: 'compra', id: 'c3' });
+    assert.ok(alm.datos.compras.c3.comprobante.url);
+    const r2 = ok(await api({ accion: 'decidir', lote, sha: se, decision: { accion: 'registrar_compra', categoria: 'insumos', proveedor: 'Nadie' } }));
+    assert.equal(alm.datos.compras[r2.destino.id].categoria, 'insumos');
+    const r3 = ok(await api({ accion: 'decidir', lote, sha: sf, decision: { accion: 'registrar_pago', cid: 'cliA', pid: 'proyA', lid: 'noexiste' } }));
+    assert.equal(r3.ok, false);
+    ok(await api({ accion: 'decidir', lote, sha: s1, decision: { accion: 'descartar' } }));
+    assert.equal(ok(await api({ accion: 'ver', lote })).resumen.descartados, 1);
+});
+
 prueba('descartar y deshacer; validaciones', async () => {
     const { api } = armar(LECT);
     const { lote } = ok(await api({ accion: 'crear_lote' }));

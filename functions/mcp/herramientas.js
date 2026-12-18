@@ -1213,6 +1213,8 @@ HERRAMIENTAS.push(...require("./rendicion")({ falla, acotar }));
 // ---------- rendición de compras de un trabajador y su liquidación (functions/mcp/rendicion-trabajador.js)
 HERRAMIENTAS.push(...require("./rendicion-trabajador")({ falla, acotar }));
 HERRAMIENTAS.push(...require("./espacios")({ falla, acotar }));
+// ---------- recuperar comprobantes de un chat de WhatsApp subido en la app (functions/mcp/recuperar.js)
+HERRAMIENTAS.push(...require("./recuperar")({ falla, acotar }));
 // ---------- operar los proyectos (licitaciones…): las mismas operaciones de servidor que las pantallas — functions/mcp/operaciones.js
 HERRAMIENTAS.push(...require("./operaciones")({ falla, acotar }));
 // ---------- para el contador: Excel RCV (SIAT) + PDF con las facturas escaneadas — functions/mcp/impuestos.js

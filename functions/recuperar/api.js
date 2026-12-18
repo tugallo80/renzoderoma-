@@ -22,6 +22,8 @@
  *   descartar  {lote, sha, deshacer?}                      → no es un comprobante (o vuelve a la lista)
  *   proponer   {lote, sha}  → la IA decide qué hacer con un archivo con dudas o sin registro (elige el candidato, o arma la
  *              compra / el pago que falta con el proyecto que corresponde) y lo deja como `propuesta`. No escribe nada más.
+ *   decidir    {lote, sha, decision} → como proponer + ejecutar, pero la decisión la toma quien llama (Claude por el
+ *              conector, con la suscripción del dueño: sin IA paga). decision = lo mismo que devuelve la IA en proponer.
  *   ejecutar   {lote, sha}  → hace la propuesta guardada (el "sí" del dueño: botón "Aplicar"). Registrar usa
  *              compras.registrar y licitaciones.registrar_pago con idempotencia recuperar-{sha}: repetir no duplica.
  */
@@ -315,7 +317,12 @@ async function contexto(almacen) {
 function limpiarPropuesta(x, cands, ctx) {
     const p = x && typeof x === "object" ? x : {};
     const por_que = texto(p.por_que, 200) || null;
-    if (p.accion === "pegar") {
+    if ((p.accion === "pegar" || p.accion === "ya_estaba") && p.destino && typeof p.destino === "object") {
+        // por el conector se elige el destino directo (los índices se corren cuando se pegan otros)
+        const k = cands.findIndex((c) => claveDestino(c.destino) === claveDestino(p.destino));
+        if (k >= 0) p.candidato = k;
+    }
+    if (p.accion === "pegar" || p.accion === "ya_estaba") {
         const i = Number(p.candidato);
         // ya cargado y con su foto: no hay nada que hacer (no se pisa la foto que tiene)
         if (Number.isInteger(i) && cands[i] && cands[i].tiene_foto) return { accion: "ya_estaba", destino: cands[i].destino, resumen: cands[i], por_que };
@@ -350,6 +357,15 @@ async function proponer(almacen, b, deps) {
     const propuesta = limpiarPropuesta(crudo, cands, ctx);
     await almacen.actualizar(`recuperar/${lote}/archivos/${sha}`, { propuesta });
     return { ok: true, sha, propuesta };
+}
+
+async function decidir(almacen, b, quien, deps) {
+    const decision = b.decision && typeof b.decision === "object" ? b.decision : falla("Falta la decisión.");
+    if (decision.accion === "descartar") return descartar(almacen, b);
+    const pr = await proponer(almacen, b, Object.assign({}, deps, { proponer: async () => decision }));
+    if (pr.ya_aplicado) return pr;
+    if (pr.propuesta.accion === "nada") return { ok: false, sha: b.sha, propuesta: pr.propuesta, nota: "Decisión inválida (proyecto, licitación o candidato que no existe): no se hizo nada." };
+    return Object.assign({ propuesta: pr.propuesta }, await ejecutar(almacen, b, quien, deps));
 }
 
 async function ejecutar(almacen, b, quien, deps) {
@@ -408,6 +424,7 @@ async function atender(almacen, cuerpo, quienCrudo, deps) {
             case "descartar": r = await descartar(almacen, b); break;
             case "proponer": r = await proponer(almacen, b, deps); break;
             case "ejecutar": r = await ejecutar(almacen, b, quien, deps); break;
+            case "decidir": r = await decidir(almacen, b, quien, deps); break;
             default: falla("Acción desconocida.");
         }
         return { status: 200, cuerpo: r };
