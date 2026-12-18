@@ -20,6 +20,10 @@
  *   aplicar    {lote, sha, destino, reemplazar?}           → pega la foto en el destino elegido
  *              destino = {tipo:"compra", id} | {tipo:"pago", cid, pid, lid, pago} | {tipo:"rendicion", worker_id, mov, id}
  *   descartar  {lote, sha, deshacer?}                      → no es un comprobante (o vuelve a la lista)
+ *   proponer   {lote, sha}  → la IA decide qué hacer con un archivo con dudas o sin registro (elige el candidato, o arma la
+ *              compra / el pago que falta con el proyecto que corresponde) y lo deja como `propuesta`. No escribe nada más.
+ *   ejecutar   {lote, sha}  → hace la propuesta guardada (el "sí" del dueño: botón "Aplicar"). Registrar usa
+ *              compras.registrar y licitaciones.registrar_pago con idempotencia recuperar-{sha}: repetir no duplica.
  */
 const crypto = require("crypto");
 
@@ -119,10 +123,11 @@ const dias = (a, b) => (FECHA.test(a) && FECHA.test(b) ? Math.abs(Date.parse(a) 
 const palabras = (t) => new Set(sinAcentos(t).split(/[^a-z0-9]+/).filter((p) => p.length >= 4 && !["banco", "economico", "pago", "compra", "factura", "srl", "ltda"].includes(p)));
 
 /** Candidatos para una lectura, del más probable al menos. confianza: "segura" | "probable" | "dudosa". */
-function cruzar(lectura, lista) {
+function cruzar(lectura, lista, origen) {
     if (!lectura || lectura.es_comprobante === false) return [];
     const nro = lectura.nro_transaccion && lectura.nro_transaccion.length >= 6 ? lectura.nro_transaccion : null;
     const pal = palabras([lectura.emisor, lectura.beneficiario].join(" "));
+    const palChat = palabras(origen && origen.texto);   // "michelob", "pepsi"…: lo que escribió el dueño con la foto
     const res = [];
     lista.forEach((m) => {
         const motivos = [];
@@ -138,6 +143,8 @@ function cruzar(lectura, lista) {
         else if (d != null && puntos < 100) return;   // mismo monto pero lejos en el tiempo: no sirve
         const pm = palabras([m.quien, m.texto].join(" "));
         if ([...pal].some((p) => pm.has(p))) { puntos += 15; motivos.push("mismo nombre"); }
+        const pp = palabras(m.proyecto);
+        if (pp.size && [...palChat].some((p) => pp.has(p))) { puntos += 20; motivos.push("el chat nombra el proyecto"); }
         if (m.tiene_foto) puntos -= 50;
         res.push({ destino: m.destino, puntos, motivos, fecha: m.fecha, monto: r2(m.monto), quien: m.quien || null, proyecto: m.proyecto, tiene_foto: m.tiene_foto,
             detalle: texto(m.texto, 160) || null });
@@ -177,6 +184,12 @@ async function leer(almacen, b, quien, deps) {
     const ya = await almacen.leer(`recuperar/${lote}/archivos/${f.sha}`);
     // ya leída: no se paga de nuevo. Si había dado error, se vuelve a intentar.
     if (ya && ya.estado !== "error") return { ok: true, sha: f.sha, repetida: true, lectura: ya.lectura || null };
+    // el mismo archivo del chat subido desde otro aparato (el celular y la PC comprimen distinto): una sola vez
+    if (!ya && origen.nombre) {
+        const otros = (await almacen.leer(`recuperar/${lote}/archivos`)) || {};
+        const gemelo = valores(otros).find(([, x]) => x.origen && x.origen.nombre === origen.nombre && x.estado !== "error");
+        if (gemelo) return { ok: true, sha: gemelo[0], repetida: true, lectura: gemelo[1].lectura || null };
+    }
     // la misma foto en otro lote: se reusa la lectura (no se paga dos veces la IA)
     const previa = await almacen.leer(`recuperar_sha/${f.sha}`);
     let lectura = previa && previa.lectura ? previa.lectura : null;
@@ -204,10 +217,18 @@ async function ver(almacen, b) {
     const lista = await movimientos(almacen);
     // un destino ya usado por otro archivo de este lote no se vuelve a proponer
     const usados = new Set(valores(l.archivos).filter(([, a]) => a.aplicado).map(([, a]) => claveDestino(a.aplicado.destino)));
-    const archivos = valores(l.archivos).map(([sha, a]) => {
-        const cands = a.estado === "leido" ? cruzar(a.lectura, lista).filter((c) => !usados.has(claveDestino(c.destino))) : [];
+    // gemelos (mismo archivo del chat subido dos veces antes de este arreglo): queda uno, el pegado o el leído
+    const rango = (x) => (x.aplicado ? 0 : x.estado === "leido" ? 1 : x.estado === "descartado" ? 2 : 3);
+    const unicos = new Map();
+    valores(l.archivos).forEach(([sha, a]) => {
+        const k = (a.origen && a.origen.nombre) || sha;
+        const previo = unicos.get(k);
+        if (!previo || rango(a) < rango(previo[1])) unicos.set(k, [sha, a]);
+    });
+    const archivos = [...unicos.values()].map(([sha, a]) => {
+        const cands = a.estado === "leido" ? cruzar(a.lectura, lista, a.origen).filter((c) => !usados.has(claveDestino(c.destino))) : [];
         return { sha, url: a.url || null, ext: a.ext || null, estado: a.aplicado ? "aplicado" : a.estado, origen: a.origen || {}, lectura: a.lectura || null, error: a.error || null,
-            aplicado: a.aplicado || null, candidatos: a.aplicado ? [] : cands };
+            aplicado: a.aplicado || null, candidatos: a.aplicado ? [] : cands, propuesta: a.aplicado ? null : a.propuesta || null };
     }).sort((x, y) => String((x.lectura && x.lectura.fecha) || x.origen.fecha || "").localeCompare(String((y.lectura && y.lectura.fecha) || y.origen.fecha || "")));
     const cuenta = (fn) => archivos.filter(fn).length;
     return {
@@ -267,6 +288,104 @@ async function descartar(almacen, b) {
     return { ok: true, sha };
 }
 
+// ------------------------------------------------------------------ la IA propone, el dueño confirma
+const CATEGORIAS = ["alquiler", "mantenimiento", "herramientas", "servicios", "insumos", "equipamiento", "otros"];
+const ESTADOS_VIVOS = ["cotizacion", "planificacion", "produccion", "entregado", "cerrado"];
+
+/** Proyectos (no archivados) y sus licitaciones vigentes: entre esto elige la IA. */
+async function contexto(almacen) {
+    const clientes = (await almacen.leer("clientes")) || {};
+    const proyectos = [], licitaciones = [];
+    for (const cid of Object.keys(clientes)) {
+        if (!ID.test(cid)) continue;
+        const cli = clientes[cid] || {};
+        const ps = (await almacen.leer(`proyectos/${cid}`).catch(() => null)) || {};
+        valores(ps).forEach(([pid, p]) => {
+            if (p.archivado === true || !p.nombre || (p.estado && !ESTADOS_VIVOS.includes(p.estado))) return;
+            proyectos.push({ cid, pid, nombre: String(p.nombre).slice(0, 80), cliente: String(cli.nombre || cli.empresa || cid).slice(0, 40), estado: p.estado || null });
+            valores(p.licitaciones).forEach(([lid, l]) => {
+                if (["anulada", "eliminado", "rechazado"].includes(l.estado)) return;
+                licitaciones.push({ cid, pid, lid, proyecto: String(p.nombre).slice(0, 80), trabajador: String(l.worker_name || l.worker_id || "").slice(0, 60), estado: l.estado || null });
+            });
+        });
+    }
+    return { proyectos, licitaciones };
+}
+
+function limpiarPropuesta(x, cands, ctx) {
+    const p = x && typeof x === "object" ? x : {};
+    const por_que = texto(p.por_que, 200) || null;
+    if (p.accion === "pegar") {
+        const i = Number(p.candidato);
+        if (Number.isInteger(i) && cands[i]) return { accion: "pegar", destino: cands[i].destino, resumen: cands[i], por_que };
+    }
+    const proy = ctx.proyectos.find((q) => q.cid === p.cid && q.pid === p.pid);
+    if (p.accion === "registrar_pago") {
+        const l = ctx.licitaciones.find((q) => q.cid === p.cid && q.pid === p.pid && q.lid === p.lid);
+        if (l) return { accion: "registrar_pago", cid: l.cid, pid: l.pid, lid: l.lid, proyecto: l.proyecto, trabajador: l.trabajador, concepto: texto(p.concepto, 150) || "Pago", por_que };
+    }
+    if (p.accion === "registrar_compra") {
+        const proveedor = texto(p.proveedor, 120) || null;
+        if (proy) return { accion: "registrar_compra", cid: proy.cid, pid: proy.pid, proyecto: proy.nombre, proveedor, nota: texto(p.nota, 200) || null, por_que };
+        if (CATEGORIAS.includes(p.categoria)) return { accion: "registrar_compra", categoria: p.categoria, proveedor, nota: texto(p.nota, 200) || null, por_que };
+    }
+    return { accion: "nada", por_que: por_que || "No sé a qué corresponde: decidilo vos." };
+}
+
+async function proponer(almacen, b, deps) {
+    const lote = ID.test(String(b.lote || "")) ? b.lote : falla("Lote inválido.");
+    const sha = SHA.test(String(b.sha || "")) ? b.sha : falla("Archivo inválido.");
+    const a = await almacen.leer(`recuperar/${lote}/archivos/${sha}`);
+    if (!a) falla("No existe ese archivo.", 404);
+    if (a.aplicado) return { ok: true, ya_aplicado: true };
+    if (a.estado !== "leido" || !a.lectura || !a.lectura.es_comprobante) falla("Ese archivo no es un comprobante leído.");
+    const [lista, ctx, l] = await Promise.all([movimientos(almacen), contexto(almacen), almacen.leer(`recuperar/${lote}/archivos`)]);
+    const usados = new Set(valores(l).filter(([, x]) => x.aplicado).map(([, x]) => claveDestino(x.aplicado.destino)));
+    const cands = cruzar(a.lectura, lista, a.origen).filter((c) => !usados.has(claveDestino(c.destino)));
+    let crudo;
+    try { crudo = await deps.proponer({ lectura: a.lectura, origen: a.origen || {}, candidatos: cands, ...ctx, categorias: CATEGORIAS }); }
+    catch (e) { falla("La IA no pudo decidir: " + (texto(e && e.message, 120) || "error"), 502); }
+    const propuesta = limpiarPropuesta(crudo, cands, ctx);
+    await almacen.actualizar(`recuperar/${lote}/archivos/${sha}`, { propuesta });
+    return { ok: true, sha, propuesta };
+}
+
+async function ejecutar(almacen, b, quien, deps) {
+    const lote = ID.test(String(b.lote || "")) ? b.lote : falla("Lote inválido.");
+    const sha = SHA.test(String(b.sha || "")) ? b.sha : falla("Archivo inválido.");
+    const a = await almacen.leer(`recuperar/${lote}/archivos/${sha}`);
+    if (!a) falla("No existe ese archivo.", 404);
+    if (a.aplicado) return { ok: true, ya_aplicado: true, destino: a.aplicado.destino };
+    const p = a.propuesta || falla("No hay propuesta para este archivo.");
+    if (p.accion === "pegar") return aplicar(almacen, { lote, sha, destino: p.destino }, quien, deps);
+    if (p.accion === "nada") falla("La IA no propuso nada para este archivo: decidilo vos.");
+    const L = a.lectura || {};
+    if (!(L.monto > 0)) falla("No se leyó el monto: registralo a mano.");
+    const buf = await almacen.bajarArchivo(a.ruta);
+    const foto = { datos_base64: buf.toString("base64") };
+    const medio = L.tipo === "transferencia" ? "transferencia" : L.tipo === "qr" ? "qr" : null;
+    const trans = L.nro_transaccion ? `trans. ${L.nro_transaccion}` : null;
+    const idempotencia = `recuperar-${sha}`;
+    let r, destino;
+    if (p.accion === "registrar_compra") {
+        const factura = L.tipo === "factura" && L.nro_factura && L.nit ? { nit: L.nit, razon_social: L.emisor || undefined, nro: L.nro_factura, fecha: L.fecha || undefined, monto: L.monto } : undefined;
+        const nota = [p.nota || L.detalle, trans, "Recuperado del WhatsApp"].filter(Boolean).join(" · ");
+        r = await deps.modulos.compras({ accion: "registrar", idempotencia, total: L.monto, fecha: L.fecha || (a.origen && a.origen.fecha) || undefined,
+            cid: p.cid, pid: p.pid, categoria: p.categoria, proveedor: { nombre: p.proveedor || L.beneficiario || L.emisor || undefined, nit: factura ? undefined : L.nit || undefined },
+            factura, nota, foto, pagado_con: medio ? { medio } : undefined, origen: { tipo: "directa", ref: `recuperar/${lote}/${sha}` } });
+        if (r && r.status === 200) destino = { tipo: "compra", id: r.cuerpo.id };
+    } else if (p.accion === "registrar_pago") {
+        r = await deps.modulos.licitaciones({ accion: "registrar_pago", idempotencia, cid: p.cid, pid: p.pid, lid: p.lid, monto: L.monto,
+            fecha: L.fecha || (a.origen && a.origen.fecha) || undefined, concepto: [p.concepto, trans].filter(Boolean).join(" · "), tipo: "pago",
+            foto, nro: L.nro_transaccion || undefined, pagado_con: medio ? { medio } : undefined });
+        if (r && r.status === 200) destino = { tipo: "pago", cid: p.cid, pid: p.pid, lid: p.lid, pago: r.cuerpo.pago };
+    } else falla("Propuesta inválida.");
+    if (!r || r.status !== 200) falla((r && r.cuerpo && r.cuerpo.error) || "No se pudo registrar.", (r && r.status) || 500);
+    await almacen.actualizar(`recuperar/${lote}/archivos/${sha}`, { aplicado: { destino: JSON.parse(JSON.stringify(destino)), registrado: true,
+        repetida: !!r.cuerpo.repetida, por: quien, fecha: almacen.ahora() } });
+    return { ok: true, sha, destino, registrado: true, repetida: !!r.cuerpo.repetida };
+}
+
 const limpiarQuien = (q) => ({ uid: q && q.uid ? String(q.uid).slice(0, 128) : null, nombre: q && q.nombre ? String(q.nombre).slice(0, 120) : null, via: (q && q.via) || "app" });
 
 async function atender(almacen, cuerpo, quienCrudo, deps) {
@@ -281,6 +400,8 @@ async function atender(almacen, cuerpo, quienCrudo, deps) {
             case "lotes": r = await lotes(almacen); break;
             case "aplicar": r = await aplicar(almacen, b, quien, deps); break;
             case "descartar": r = await descartar(almacen, b); break;
+            case "proponer": r = await proponer(almacen, b, deps); break;
+            case "ejecutar": r = await ejecutar(almacen, b, quien, deps); break;
             default: falla("Acción desconocida.");
         }
         return { status: 200, cuerpo: r };
@@ -291,4 +412,4 @@ async function atender(almacen, cuerpo, quienCrudo, deps) {
     }
 }
 
-module.exports = { atender, cruzar, limpiarLectura, movimientos, RUTAS, ARCHIVOS, ErrorPedido };
+module.exports = { atender, contexto, limpiarPropuesta, cruzar, limpiarLectura, movimientos, RUTAS, ARCHIVOS, ErrorPedido };

@@ -42,6 +42,7 @@ function armar(lecturas) {
             rendiciones: (b) => Rend.atender(alm, b, DUENO),
         },
     };
+    deps.proponer = async (c) => (armar.decidir ? armar.decidir(c) : { accion: 'nada' });
     const api = (b) => R.atender(alm, b, DUENO, deps);
     return { alm, api, llamadas: () => llamadas };
 }
@@ -52,7 +53,7 @@ const LECT = {
     'foto-b': { tipo: 'qr', monto: 180, fecha: '2026-12-16', beneficiario: 'Paola Demo' },
     'foto-c': { tipo: 'qr', monto: 500, fecha: '2026-12-09', nro_transaccion: '470000001' },
     'foto-d': { tipo: 'qr', monto: 800, fecha: '2026-12-16', nro_transaccion: '476338470' },
-    'foto-e': { tipo: 'factura', monto: 77, fecha: '2026-12-12', nro_factura: '1', emisor: 'Nadie' },
+    'foto-e': { tipo: 'factura', monto: 77, fecha: '2026-12-12', nro_factura: '1', nit: '998877', emisor: 'Nadie' },
     'foto-f': { es_comprobante: false },
     'foto-g': { tipo: 'qr', monto: 95, fecha: '2026-12-01' },
 };
@@ -142,6 +143,64 @@ prueba('una foto que dio error se vuelve a leer; el mismo chat sigue en el mismo
     assert.equal(ok(await api({ accion: 'leer', lote, foto: foto('h') })).repetida, true);
     assert.equal(llamadas(), 2);
     assert.equal(ok(await api({ accion: 'ver', lote })).resumen.errores, 0);
+});
+
+prueba('la IA propone y el dueño ejecuta: pegar en un candidato, registrar compra, registrar pago, nada', async () => {
+    const { api, alm } = armar(Object.assign({}, LECT, { 'foto-p': { tipo: 'qr', monto: 300, fecha: '2026-12-17', nro_transaccion: '478000001', beneficiario: 'Maestro Demo' } }));
+    const { lote } = ok(await api({ accion: 'crear_lote' }));
+    const sb = ok(await api({ accion: 'leer', lote, foto: foto('b'), archivo: { texto: 'paola vinil' } })).sha;
+    const se = ok(await api({ accion: 'leer', lote, foto: foto('e'), archivo: { texto: 'stand demo' } })).sha;
+    const sp = ok(await api({ accion: 'leer', lote, foto: foto('p') })).sha;
+    const sf = ok(await api({ accion: 'leer', lote, foto: foto('f') })).sha;
+    let visto = null;
+    armar.decidir = (c) => {
+        visto = c;
+        if (c.lectura.monto === 180) return { accion: 'pegar', candidato: 1, por_que: 'prueba' };
+        if (c.lectura.monto === 77) return { accion: 'registrar_compra', cid: 'cliA', pid: 'proyA', proveedor: 'Nadie SRL', nota: 'vinil' };
+        if (c.lectura.monto === 300) return { accion: 'registrar_pago', cid: 'cliA', pid: 'proyA', lid: 'lic1', concepto: 'A cuenta' };
+        return { accion: 'registrar_compra', cid: 'inventado', pid: 'x' };
+    };
+    const pb = ok(await api({ accion: 'proponer', lote, sha: sb })).propuesta;
+    assert.equal(pb.accion, 'pegar');
+    assert.equal(visto.proyectos[0].nombre, 'Stand Demo');
+    assert.equal(visto.licitaciones[0].lid, 'lic1');
+    assert.deepEqual(pb.destino, { tipo: 'compra', id: 'c3' });
+    assert.equal(ok(await api({ accion: 'proponer', lote, sha: se })).propuesta.accion, 'registrar_compra');
+    assert.equal(ok(await api({ accion: 'proponer', lote, sha: sp })).propuesta.trabajador, 'Maestro Demo');
+    assert.equal((await api({ accion: 'proponer', lote, sha: sf })).status, 400, 'no comprobante: no se propone');
+    // un proyecto inventado por la IA no pasa
+    armar.decidir = () => ({ accion: 'registrar_compra', cid: 'inventado', pid: 'x' });
+    const s9 = ok(await api({ accion: 'leer', lote, foto: foto('g') })).sha;
+    assert.equal(ok(await api({ accion: 'proponer', lote, sha: s9 })).propuesta.accion, 'nada');
+    assert.equal((await api({ accion: 'ejecutar', lote, sha: s9 })).status, 400);
+    // nada se hizo todavía
+    const D = alm.datos;
+    assert.equal(D.compras.c3.comprobante, null);
+    const v = ok(await api({ accion: 'ver', lote }));
+    assert.equal(v.archivos.find((a) => a.sha === se).propuesta.proyecto, 'Stand Demo');
+    // ejecutar
+    ok(await api({ accion: 'ejecutar', lote, sha: sb }));
+    assert.match(D.compras.c3.comprobante.url, /token=/);
+    const re = ok(await api({ accion: 'ejecutar', lote, sha: se }));
+    const nueva = D.compras[re.destino.id];
+    assert.equal(nueva.total, 77); assert.equal(nueva.proyecto.pid, 'proyA'); assert.equal(nueva.factura.nro, '1');
+    assert.match(nueva.nota, /Recuperado del WhatsApp/); assert.ok(nueva.comprobante.url);
+    assert.equal(ok(await api({ accion: 'ejecutar', lote, sha: se })).ya_aplicado, true);
+    const rp = ok(await api({ accion: 'ejecutar', lote, sha: sp }));
+    const pago = D.proyectos.cliA.proyA.licitaciones.lic1.pagos[rp.destino.pago];
+    assert.equal(pago.monto, 300); assert.equal(pago.nro, '478000001'); assert.ok(pago.comprobante);
+    assert.equal(ok(await api({ accion: 'ver', lote })).resumen.aplicados, 3);
+    armar.decidir = null;
+});
+
+prueba('el mismo archivo del chat subido desde otro aparato cuenta una vez', async () => {
+    const { api, llamadas } = armar(LECT);
+    const { lote } = ok(await api({ accion: 'crear_lote' }));
+    ok(await api({ accion: 'leer', lote, foto: foto('a'), archivo: { nombre: 'IMG-1.jpg' } }));
+    const r = ok(await api({ accion: 'leer', lote, foto: foto('c'), archivo: { nombre: 'IMG-1.jpg' } }));
+    assert.equal(r.repetida, true);
+    assert.equal(llamadas(), 1);
+    assert.equal(ok(await api({ accion: 'ver', lote })).resumen.total, 1);
 });
 
 prueba('descartar y deshacer; validaciones', async () => {

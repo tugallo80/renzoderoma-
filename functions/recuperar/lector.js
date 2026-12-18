@@ -31,4 +31,37 @@ function lectorClaude(anthropicKey) {
     };
 }
 
-module.exports = { lectorClaude };
+const REGLAS = `Ordenás comprobantes de pago de Rubik (taller boliviano de stands y letreros) que el dueño mandó por WhatsApp.
+Para UN comprobante ya leído decidís qué hacer. Respondé SOLO un objeto JSON, sin texto alrededor:
+- Si uno de los CANDIDATOS es ese mismo gasto ya cargado: {"accion":"pegar","candidato":<índice>,"por_que":"..."}
+- Si no está cargado y es un pago a un trabajador con licitación (mano de obra): {"accion":"registrar_pago","cid":"..","pid":"..","lid":"..","concepto":"Anticipo / A cuenta / Pago ...","por_que":"..."}
+- Si no está cargado y es una compra de materiales o servicios para un proyecto: {"accion":"registrar_compra","cid":"..","pid":"..","proveedor":"nombre","nota":"qué se compró","por_que":"..."}
+- Si es un gasto del taller sin proyecto: {"accion":"registrar_compra","categoria":"<una de las categorías>","proveedor":"..","nota":"..","por_que":"..."}
+- Si no hay forma de saberlo con seguridad: {"accion":"nada","por_que":"..."}
+Pistas: el texto que el dueño escribió con la foto suele nombrar el proyecto o la marca ("michelob", "pepsi", "yambal"); la fecha
+del pago tiene que caer cuando el proyecto estaba vivo; el beneficiario de un QR puede ser el trabajador de una licitación.
+Usá SOLO cid/pid/lid de las listas. Ante la duda entre dos opciones, "nada". "por_que" en menos de 20 palabras.`;
+
+/** Decide qué hacer con un comprobante con dudas o sin registro. El contexto (proyectos y licitaciones) va en el system: se cachea. */
+function proponerClaude(anthropicKey) {
+    return async (c) => {
+        const sistema = REGLAS + "\n\nPROYECTOS (cid|pid|nombre|cliente|estado):\n"
+            + c.proyectos.map((p) => [p.cid, p.pid, p.nombre, p.cliente, p.estado].join("|")).join("\n")
+            + "\n\nLICITACIONES (cid|pid|lid|proyecto|trabajador|estado):\n"
+            + c.licitaciones.map((l) => [l.cid, l.pid, l.lid, l.proyecto, l.trabajador, l.estado].join("|")).join("\n")
+            + "\n\nCATEGORÍAS: " + c.categorias.join(", ");
+        const pedido = {
+            comprobante: c.lectura,
+            whatsapp: { fecha: c.origen.fecha || null, hora: c.origen.hora || null, texto_del_dueno: c.origen.texto || null, archivo: c.origen.nombre || null },
+            candidatos: c.candidatos.map((k, i) => ({ indice: i, tipo: k.destino.tipo, monto: k.monto, fecha: k.fecha, quien: k.quien, proyecto: k.proyecto,
+                detalle: k.detalle, coincide_en: k.motivos })),
+        };
+        const r = await llamarClaudeDetalle(anthropicKey, [{ role: "user", content: JSON.stringify(pedido) }], sistema, 2000, MODELO_RAPIDO);
+        const t = String(r.texto || "");
+        const i = t.indexOf("{"), j = t.lastIndexOf("}");
+        if (i < 0 || j < i) throw new Error("La IA no devolvió una decisión.");
+        return JSON.parse(t.slice(i, j + 1));
+    };
+}
+
+module.exports = { lectorClaude, proponerClaude };
