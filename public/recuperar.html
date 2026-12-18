@@ -78,6 +78,7 @@
         <div id="progreso" style="display:none">
             <div class="barra"><div id="barra"></div></div>
             <div id="estadoProg" class="chico"></div>
+            <div class="chico" style="margin-top:6px">⚠️ Dejá la pantalla encendida y esta página abierta hasta que termine. Si se corta, subí el mismo chat otra vez: sigue donde quedó.</div>
         </div>
     </div>
 
@@ -178,9 +179,17 @@
         $('progreso').style.display = 'block';
         const prog = (n, txt) => { $('barra').style.width = Math.round(100 * n / Math.max(items.length, 1)) + '%'; $('estadoProg').textContent = txt; };
         if (!items.length) { prog(0, 'No encontré fotos ni PDF en lo que subiste.'); return; }
-        const { lote } = await api({ accion: 'crear_lote', nombre: nombreLote });
+        const { lote, reusado } = await api({ accion: 'crear_lote', nombre: nombreLote, reusar: true });
         loteActual = lote;
         let hechos = 0, errores = 0;
+        const fallidos = [];
+        // que la pantalla no se apague mientras lee (si se apaga, el celular frena la página)
+        let candado = null;
+        const pedirCandado = async () => { try { if ('wakeLock' in navigator && document.visibilityState === 'visible') candado = await navigator.wakeLock.request('screen'); } catch (e) { candado = null; } };
+        const alVolver = () => { if (document.visibilityState === 'visible') pedirCandado(); };
+        document.addEventListener('visibilitychange', alVolver);
+        await pedirCandado();
+        if (reusado) prog(0, 'Este chat ya se había subido: sigo donde quedó (lo ya leído no se vuelve a cobrar).');
         const cola = items.slice();
         async function trabajador() {
             while (cola.length) {
@@ -190,13 +199,16 @@
                     if (pdf && it.blob.size > 8 * 1024 * 1024) throw new Error('PDF muy grande');
                     const datos_base64 = pdf ? await aBase64(it.blob) : await comprimir(it.blob);
                     await api({ accion: 'leer', lote, foto: { datos_base64 }, archivo: Object.assign({ nombre: it.nombre }, it.origen) });
-                } catch (e) { errores++; console.warn(it.nombre, e); }
+                } catch (e) { errores++; fallidos.push(it.nombre + ': ' + (e.message || 'error')); console.warn(it.nombre, e); }
                 hechos++;
                 prog(hechos, `Leyendo ${hechos} de ${items.length}…` + (errores ? ` (${errores} con error)` : ''));
             }
         }
         await Promise.all([trabajador(), trabajador(), trabajador()]);
-        prog(items.length, `Listo: ${items.length} archivos leídos.` + (errores ? ` ${errores} no se pudieron leer.` : ''));
+        document.removeEventListener('visibilitychange', alVolver);
+        try { if (candado) await candado.release(); } catch (e) { /* nada */ }
+        prog(items.length, `Listo: ${items.length} archivos.` + (errores ? ` ${errores} no se pudieron subir (volvé a subir el mismo chat para reintentarlos).` : ''));
+        if (fallidos.length) $('estadoProg').insertAdjacentHTML('beforeend', '<details><summary>Ver cuáles</summary><div class="chico">' + fallidos.map(esc).join('<br>') + '</div></details>');
         await abrir(lote);
         cargarLotes();
     }
