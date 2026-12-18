@@ -195,6 +195,15 @@ corregí y reintentá; si falta un dato, preguntalo.
 - **`mover_proyecto_espacio`** `{cid, pid, espacio, motivo?, vista_previa?, confirmado?}` → pasa un proyecto a la sociedad (o
   a Rubik) sin cambiarlo de cliente ni de id, con respaldo. Primero `vista_previa: true`; con el sí del dueño, `confirmado: true`.
 
+## Cronograma, producción y consolidado
+- **`ver_cronograma`** `{cid, pid}` → tareas por ítem (n) con inicio, fin, responsable y avance; atrasadas. Versión de trabajo.
+- **`editar_cronograma`** `{cid, pid, operaciones: [{op: agregar|editar|avance|borrar, item, tarea?, nombre?, inicio?, fin?,
+  responsable?, avance?}], fechas?}` → como la pantalla Gantt. Solo lo que diga el dueño o el responsable.
+- **`ver_orden_produccion`** `{cid, pid}` → ítems con características, medidas, materiales, despiece (prod_apu), responsable,
+  entrega y estado. **`generar_pdf_orden_produccion`** `{cid, pid, modo?}` → el PDF de Producción de la app.
+- **`exportar_consolidado`** `{cid, pid}` → consolidado del proyecto (ítems, totales, pagos, saldo) en PDF + Excel; `{mes}` →
+  balance del mes en Excel.
+
 ## Ejemplo corto
 
 ```

@@ -1762,6 +1762,59 @@ prueba('mover_proyecto_espacio: vista previa sin cambios, con confirmado pasa a 
     assert.match(H.definiciones().find((d) => d.name === 'crear_proyecto').description, /¿Rubik o sociedad\?/);
 });
 
+prueba('ver_cronograma / editar_cronograma / ver_orden_produccion / generar_pdf_orden_produccion / exportar_consolidado', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const D = ent.almacen.datos, pr = D.proyectos.cliDemo.proyDemo;
+    D.personal = { wJuan: { nombre: 'Juan Carpintero' } };
+    pr.gantt_config = { start: '2026-12-01', end: '2026-12-20' };
+    pr.gantt = { items: { 1: { subtasks: { t1: { name: 'Corte MDF', start: '2026-12-02', end: '2026-12-03', worker: 'Juan', progress: 100 }, t2: { name: 'Armado', start: '2026-12-04', end: '2026-12-05', worker: 'Juan', progress: 50 } } } } };
+    Object.assign(pr.presupuesto.items[1], { measures: [{ l: 1.2 }], feat: 'Mesa de MDF', prod_resp: 'wJuan', prod_entrega: '2026-12-10', prod_status: 'en_proceso',
+        prod_apu: { mat: [{ d: 'MDF 18 mm', q: 1, u: 'pl', measures: '120x60', corte_url: 'https://x/corte.png' }], mo: [{ d: 'Carpintería', q: 2, u: 'm2' }] } });
+    // cronograma (hoy = 06/12/2026 para ver las atrasadas)
+    const reloj = ent.almacen.ahora; ent.almacen.ahora = () => Date.parse('2026-12-06T16:00:00Z');
+    const c = await ok(ent, 'ver_cronograma', P);
+    ent.almacen.ahora = reloj;
+    assert.equal(c.fechas.inicio, '2026-12-01'); assert.equal(c.items.length, 2, 'el apagado también es de la versión, sin tareas');
+    const m1 = c.items.find((x) => x.n === 1);
+    assert.equal(m1.avance, 75); assert.equal(m1.inicio, '2026-12-02'); assert.equal(m1.fin, '2026-12-05'); assert.equal(c.avance, 75);
+    assert.deepEqual(c.atrasadas.map((t) => t.tarea), ['t2'], 'fin pasado y avance < 100');
+    const ed = await ok(ent, 'editar_cronograma', { ...P, operaciones: [
+        { op: 'agregar', item: 1, nombre: 'Pintura', inicio: '2026-12-06', fin: '2026-12-07', responsable: 'Pedro' },
+        { op: 'avance', item: 1, tarea: 't2', avance: 100 },
+        { op: 'editar', item: 1, tarea: 't1', fin: '2026-12-04' },
+        { op: 'borrar', item: 1, tarea: 'noHay' },
+        { op: 'agregar', item: 0, nombre: 'X', inicio: '2026-12-01', fin: '2026-12-02' },
+        { op: 'agregar', item: 1, nombre: 'Mal', inicio: '2026-12-09', fin: '2026-12-08' },
+        { op: 'avance', item: 1, tarea: 't1', avance: 150 },
+    ], fechas: { fin: '2026-12-22' } });
+    assert.equal(ed.hechas.length, 3); assert.equal(ed.rechazadas.length, 4);
+    const subs = pr.gantt.items[1].subtasks;
+    assert.equal(subs.t2.progress, 100); assert.equal(subs.t1.end, '2026-12-04'); assert.ok(Object.values(subs).some((t) => t.name === 'Pintura' && t.worker === 'Pedro' && t.progress === 0));
+    assert.equal(pr.gantt_config.end, '2026-12-22');
+    // orden de producción
+    const o = await ok(ent, 'ver_orden_produccion', P);
+    const it = o.items.find((x) => x.n === 1);
+    assert.equal(it.produccion.responsable, 'Juan Carpintero'); assert.equal(it.produccion.entrega, '2026-12-10');
+    assert.equal(it.despiece.materiales[0].medidas, '120x60'); assert.equal(it.despiece.materiales[0].corte, 'https://x/corte.png');
+    assert.equal(it.materiales_presupuesto[0].d, 'MDF 18 mm');
+    const pdfO = await ok(ent, 'generar_pdf_orden_produccion', P);
+    assert.ok(pdfO.url && pdfO.paginas >= 1);
+    // consolidado del proyecto y del mes
+    pr.pagos = { p1: { monto: 1000, fecha: '2026-12-01', nota: 'Anticipo' } };
+    const k = await ok(ent, 'exportar_consolidado', P);
+    assert.equal(k.resumen.total, 1500); assert.equal(k.resumen.pagado, 1000); assert.equal(k.resumen.saldo, 500);
+    const kp = ent.almacen.archivos.get(`documentos/cliDemo/proyDemo/${k.pdf.nombre}`).buf.toString('latin1');
+    assert.ok(kp.includes('CONSOLIDADO') && kp.includes('Mesa demo') && kp.includes('SALDO A PAGAR'));
+    const ExcelJS = require('../../functions/node_modules/exceljs');
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(ent.almacen.archivos.get(`documentos/cliDemo/proyDemo/${k.excel.nombre}`).buf);
+    assert.equal(wb.getWorksheet('Ítems').getRow(2).getCell(1).value, 'Mesa demo');
+    const mes = await ok(ent, 'exportar_consolidado', { mes: '2026-12' });
+    assert.match(mes.excel.url, /documentos%2Fconsolidados%2F2026-12%2Fconsolidado_2026-12\.xlsx/);
+    assert.match((await llamar(ent, 'exportar_consolidado', {})).texto, /cid, pid/);
+    assert.match((await llamar(ent, 'exportar_consolidado', { mes: '2026-13' })).texto, /AAAA-MM/);
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
 prueba('token de servicio (oficina): formato, secreto, todas las herramientas de la cuenta de Renzo; todos los clientes o una lista', async () => {
