@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Recuperar comprobantes</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-database-compat.js"></script>
+    <script>
+        window._rubikFirebaseConfig = window._rubikFirebaseConfig || {
+            apiKey: "AIzaSyDXYlofy31cDP14xVAVxWo_7TqXdSgsIjA",
+            authDomain: "rubik-bolivia.firebaseapp.com",
+            databaseURL: "https://rubik-bolivia-default-rtdb.firebaseio.com",
+            projectId: "rubik-bolivia",
+            storageBucket: "rubik-bolivia.firebasestorage.app",
+            messagingSenderId: "4153087958",
+            appId: "1:4153087958:web:cf2dd16106580ed6437677"
+        };
+        if (!firebase.apps.length) firebase.initializeApp(window._rubikFirebaseConfig);
+    </script>
+    <script src="/js/auth-guard.js?v=4"></script>
+    <style>
+        :root { --fondo: #0f1115; --tarjeta: #1a1d24; --borde: #2c313b; --texto: #f2f4f8; --suave: #aab2c0; --verde: #2ecc71; --naranja: #ff9f43; --rojo: #ff6b6b; --azul: #4da3ff; }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--fondo); color: var(--texto); font: 18px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+        main { max-width: 760px; margin: 0 auto; padding: 16px; }
+        h1 { font-size: 26px; margin: 8px 0 4px; }
+        p.ayuda { color: var(--suave); margin: 4px 0 16px; }
+        .caja { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+        .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 12px 18px; border-radius: 12px; border: 0;
+            font: 600 18px system-ui, sans-serif; cursor: pointer; background: var(--azul); color: #06121f; width: 100%; }
+        .btn.sec { background: #2a2f39; color: var(--texto); }
+        .btn.verde { background: var(--verde); color: #04140a; }
+        .btn:disabled { opacity: .5; }
+        .fila { display: flex; gap: 10px; flex-wrap: wrap; }
+        .fila > * { flex: 1 1 200px; }
+        .barra { height: 14px; background: #2a2f39; border-radius: 8px; overflow: hidden; margin: 10px 0 6px; }
+        .barra > div { height: 100%; background: var(--verde); width: 0; transition: width .3s; }
+        .pestanas { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; }
+        .pestanas button { flex: 0 0 auto; min-height: 46px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--borde); background: var(--tarjeta);
+            color: var(--texto); font: 600 16px system-ui, sans-serif; }
+        .pestanas button.on { background: var(--texto); color: var(--fondo); }
+        .arch { display: grid; grid-template-columns: 96px 1fr; gap: 12px; }
+        .arch img, .arch .pdf { width: 96px; height: 128px; object-fit: cover; border-radius: 10px; background: #000; display: flex; align-items: center; justify-content: center; color: var(--suave); }
+        .dato { font-size: 20px; font-weight: 700; }
+        .chico { color: var(--suave); font-size: 15px; }
+        .cand { border: 1px solid var(--borde); border-radius: 10px; padding: 10px; margin-top: 8px; }
+        .cand.segura { border-color: var(--verde); }
+        .etq { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 8px; border-radius: 6px; margin-right: 6px; }
+        .etq.segura { background: var(--verde); color: #04140a; } .etq.probable { background: var(--naranja); color: #1d1200; } .etq.dudosa { background: #555; }
+        .ok { color: var(--verde); font-weight: 700; } .mal { color: var(--rojo); }
+        details summary { cursor: pointer; color: var(--azul); padding: 6px 0; }
+        a { color: var(--azul); }
+        input[type=file] { display: none; }
+    </style>
+</head>
+<body>
+<main>
+    <a href="/index.html">← Inicio</a>
+    <h1>Recuperar comprobantes</h1>
+    <p class="ayuda">Subí el chat de WhatsApp exportado (el .zip) o elegí fotos sueltas. La app lee cada foto, busca a qué compra o pago corresponde
+        y te la muestra. <b>No pega nada sin que toques “Pegar”.</b></p>
+
+    <div class="caja">
+        <details>
+            <summary>¿Cómo exporto el chat?</summary>
+            <p>En el chat con Kay (o con un trabajador o proveedor): tocá los <b>3 puntitos</b> → <b>Más</b> → <b>Exportar chat</b> →
+                <b>Incluir archivos</b> → guardalo en el teléfono (Archivos o Drive). Después elegilo acá con “Subir chat (.zip)”.</p>
+        </details>
+        <div class="fila" style="margin-top:8px">
+            <button class="btn" onclick="document.getElementById('zip').click()">Subir chat (.zip)</button>
+            <button class="btn sec" onclick="document.getElementById('sueltas').click()">Elegir fotos o PDF</button>
+        </div>
+        <input type="file" id="zip" accept=".zip,application/zip">
+        <input type="file" id="sueltas" accept="image/*,application/pdf" multiple>
+        <div id="progreso" style="display:none">
+            <div class="barra"><div id="barra"></div></div>
+            <div id="estadoProg" class="chico"></div>
+        </div>
+    </div>
+
+    <div class="caja" id="cajaLotes">
+        <div class="chico">Revisiones anteriores</div>
+        <div id="lotes" class="chico">Cargando…</div>
+    </div>
+
+    <div id="resultado" style="display:none">
+        <div class="caja">
+            <div id="resumen"></div>
+            <button class="btn verde" id="btnSeguros" style="margin-top:12px" onclick="pegarSeguros()">Pegar todos los seguros</button>
+        </div>
+        <div class="pestanas" id="pestanas"></div>
+        <div id="lista"></div>
+    </div>
+</main>
+
+<script>
+(function () {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const bs = (n) => 'Bs ' + Number(n || 0).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fecha = (f) => (f ? f.slice(8, 10) + '/' + f.slice(5, 7) + '/' + f.slice(0, 4) : '');
+    let loteActual = null, datos = null, pestana = 'seguros';
+
+    async function token() {
+        await window.rubikAuthReady;
+        const u = firebase.auth().currentUser;
+        if (!u) throw new Error('Sesión vencida: recargá la página.');
+        return u.getIdToken();
+    }
+    async function api(cuerpo) {
+        for (let i = 0; ; i++) {
+            let r = null, red = null;
+            try { r = await fetch('/api/recuperar', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await token() }, body: JSON.stringify(cuerpo) }); }
+            catch (e) { red = e; }
+            if ((red || [502, 503, 504].includes(r.status)) && i < 3) { await new Promise((ok) => setTimeout(ok, 1500 * (i + 1))); continue; }
+            if (red) throw new Error('Sin conexión.');
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) { const e = new Error(j.error || ('Error ' + r.status)); e.status = r.status; throw e; }
+            return j;
+        }
+    }
+
+    // ---------------------------------------------------------------- leer el chat exportado
+    const MEDIA = /([\w\-. ]+?\.(jpe?g|png|webp|pdf))/i;
+    const LINEA = /^\u200e?\[?(\d{1,2})[\/.](\d{1,2})[\/.](\d{2,4}),?\s+(\d{1,2}:\d{2})(?::\d{2})?\s*([ap]\.?\s?m\.?)?\]?\s*(?:-\s*)?([^:]{1,60}):\s?(.*)$/i;
+    /** {nombreArchivo: {fecha, hora, autor, texto}} a partir de _chat.txt (Android o iPhone). */
+    function leerChat(txt) {
+        const msgs = [];
+        txt.split(/\r?\n/).forEach((l) => {
+            const m = l.match(LINEA);
+            if (m) {
+                let [, d, mes, a, hora, ampm, autor, resto] = m;
+                if (a.length === 2) a = '20' + a;
+                if (ampm && /p/i.test(ampm)) { const [h, mi] = hora.split(':'); hora = (Number(h) % 12 + 12) + ':' + mi; }
+                msgs.push({ fecha: `${a}-${mes.padStart(2, '0')}-${d.padStart(2, '0')}`, hora: hora.padStart(5, '0'), autor: autor.replace(/^\u200e/, '').trim(), texto: resto });
+            } else if (msgs.length) msgs[msgs.length - 1].texto += '\n' + l;
+        });
+        const porArchivo = {};
+        msgs.forEach((m, i) => {
+            const a = m.texto.match(MEDIA);
+            if (!a) return;
+            const nombre = a[1].trim();
+            let texto = m.texto.replace(a[0], '').replace(/<[^>]*>|\((archivo adjunto|file attached)\)|adjunto:|\u200e/gi, ' ').trim();
+            // el texto que lo acompaña suele venir en el mensaje siguiente del mismo autor (menos de 2 min)
+            const sig = msgs[i + 1];
+            if (!texto && sig && sig.autor === m.autor && sig.fecha === m.fecha && !MEDIA.test(sig.texto)) texto = sig.texto.trim();
+            porArchivo[nombre] = { fecha: m.fecha, hora: m.hora, autor: m.autor, texto: texto.slice(0, 400) };
+        });
+        return porArchivo;
+    }
+    const fechaDeNombre = (n) => { const m = String(n).match(/(20\d{2})-?(\d{2})-?(\d{2})/); return m ? `${m[1]}-${m[2]}-${m[3]}` : null; };
+    const esSticker = (n) => /^STK-|sticker/i.test(n);
+
+    function comprimir(blob) {
+        return new Promise((ok, ko) => {
+            const url = URL.createObjectURL(blob);
+            const img = new Image();
+            img.onload = () => {
+                const max = 1600, k = Math.min(1, max / Math.max(img.width, img.height));
+                const c = document.createElement('canvas');
+                c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+                c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+                URL.revokeObjectURL(url);
+                ok(c.toDataURL('image/jpeg', 0.82).split(',')[1]);
+            };
+            img.onerror = () => { URL.revokeObjectURL(url); ko(new Error('imagen dañada')); };
+            img.src = url;
+        });
+    }
+    const aBase64 = (blob) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = ko; r.readAsDataURL(blob); });
+
+    async function procesar(items, nombreLote) {
+        // items: [{nombre, blob, origen}]
+        $('progreso').style.display = 'block';
+        const prog = (n, txt) => { $('barra').style.width = Math.round(100 * n / Math.max(items.length, 1)) + '%'; $('estadoProg').textContent = txt; };
+        if (!items.length) { prog(0, 'No encontré fotos ni PDF en lo que subiste.'); return; }
+        const { lote } = await api({ accion: 'crear_lote', nombre: nombreLote });
+        loteActual = lote;
+        let hechos = 0, errores = 0;
+        const cola = items.slice();
+        async function trabajador() {
+            while (cola.length) {
+                const it = cola.shift();
+                try {
+                    const pdf = /\.pdf$/i.test(it.nombre);
+                    if (pdf && it.blob.size > 8 * 1024 * 1024) throw new Error('PDF muy grande');
+                    const datos_base64 = pdf ? await aBase64(it.blob) : await comprimir(it.blob);
+                    await api({ accion: 'leer', lote, foto: { datos_base64 }, archivo: Object.assign({ nombre: it.nombre }, it.origen) });
+                } catch (e) { errores++; console.warn(it.nombre, e); }
+                hechos++;
+                prog(hechos, `Leyendo ${hechos} de ${items.length}…` + (errores ? ` (${errores} con error)` : ''));
+            }
+        }
+        await Promise.all([trabajador(), trabajador(), trabajador()]);
+        prog(items.length, `Listo: ${items.length} archivos leídos.` + (errores ? ` ${errores} no se pudieron leer.` : ''));
+        await abrir(lote);
+        cargarLotes();
+    }
+
+    $('zip').addEventListener('change', async (ev) => {
+        const f = ev.target.files[0]; ev.target.value = '';
+        if (!f) return;
+        $('progreso').style.display = 'block'; $('estadoProg').textContent = 'Abriendo el chat…';
+        try {
+            const zip = await JSZip.loadAsync(f);
+            const txt = Object.values(zip.files).find((x) => /\.txt$/i.test(x.name));
+            const mapa = txt ? leerChat(await txt.async('string')) : {};
+            const items = [];
+            for (const x of Object.values(zip.files)) {
+                const base = x.name.split('/').pop();
+                if (x.dir || !/\.(jpe?g|png|webp|pdf)$/i.test(base) || esSticker(base)) continue;
+                const o = mapa[base] || {};
+                items.push({ nombre: base, blob: await x.async('blob'), origen: { fecha: o.fecha || fechaDeNombre(base), hora: o.hora || null, autor: o.autor || null, texto: o.texto || null } });
+            }
+            await procesar(items, f.name.replace(/\.zip$/i, '').slice(0, 100));
+        } catch (e) { $('estadoProg').innerHTML = '<span class="mal">' + esc(e.message) + '</span>'; }
+    });
+    $('sueltas').addEventListener('change', async (ev) => {
+        const fs = Array.from(ev.target.files); ev.target.value = '';
+        const items = fs.map((f) => ({ nombre: f.name, blob: f, origen: { fecha: fechaDeNombre(f.name) || new Date(f.lastModified - 4 * 3600e3).toISOString().slice(0, 10) } }));
+        try { await procesar(items, 'Fotos sueltas ' + new Date().toLocaleDateString('es-BO')); }
+        catch (e) { $('estadoProg').innerHTML = '<span class="mal">' + esc(e.message) + '</span>'; }
+    });
+
+    // ---------------------------------------------------------------- resultados
+    const GRUPOS = {
+        seguros: { t: 'Seguros', f: (a) => a.estado === 'leido' && a.candidatos[0] && a.candidatos[0].confianza === 'segura' },
+        dudas: { t: 'Con dudas', f: (a) => a.estado === 'leido' && a.candidatos[0] && a.candidatos[0].confianza !== 'segura' },
+        sin: { t: 'No están cargados', f: (a) => a.estado === 'leido' && a.lectura && a.lectura.es_comprobante && !a.candidatos.length },
+        pegados: { t: 'Pegados', f: (a) => a.estado === 'aplicado' },
+        otros: { t: 'No son comprobantes', f: (a) => a.estado === 'descartado' || a.estado === 'error' || (a.estado === 'leido' && a.lectura && !a.lectura.es_comprobante) },
+    };
+
+    function descDestino(c) {
+        const d = c.destino;
+        const que = d.tipo === 'compra' ? 'Compra' : d.tipo === 'pago' ? 'Pago de mano de obra' : 'Rendición (' + d.mov + ')';
+        return `<b>${que}</b> · ${bs(c.monto)} · ${fecha(c.fecha)}<br>${esc(c.quien || '')}${c.proyecto ? ' · ' + esc(c.proyecto) : ''}`
+            + (c.detalle ? `<div class="chico">${esc(c.detalle)}</div>` : '') + (c.tiene_foto ? '<div class="chico mal">Ya tiene una foto</div>' : '');
+    }
+
+    function pintar() {
+        if (!datos) return;
+        const r = datos.resumen;
+        $('resumen').innerHTML = `<div class="dato">${r.total} archivos</div>
+            <div>✅ ${r.seguros} seguros · 🟠 ${r.con_dudas} con dudas · ❓ ${r.sin_registro} no están cargados · 📎 ${r.aplicados} pegados</div>`;
+        $('btnSeguros').style.display = r.seguros ? '' : 'none';
+        $('btnSeguros').textContent = r.seguros === 1 ? 'Pegar el seguro' : `Pegar los ${r.seguros} seguros`;
+        $('pestanas').innerHTML = Object.entries(GRUPOS).map(([k, g]) => `<button class="${k === pestana ? 'on' : ''}" onclick="verPestana('${k}')">${g.t} (${datos.archivos.filter(g.f).length})</button>`).join('');
+        const lista = datos.archivos.filter(GRUPOS[pestana].f);
+        $('lista').innerHTML = lista.length ? lista.map(tarjeta).join('') : '<div class="caja chico">Nada acá.</div>';
+    }
+
+    function tarjeta(a) {
+        const l = a.lectura || {};
+        const img = a.ext === 'pdf' ? `<a class="pdf" href="${esc(a.url)}" target="_blank">PDF</a>` : `<a href="${esc(a.url)}" target="_blank"><img loading="lazy" src="${esc(a.url)}" alt=""></a>`;
+        const leido = a.estado === 'error' ? `<div class="mal">No se pudo leer${a.error ? ': ' + esc(a.error) : ''}</div>`
+            : `<div class="dato">${l.monto ? bs(l.monto) : 'Sin monto'}</div>
+               <div>${fecha(l.fecha) || fecha(a.origen.fecha)} ${esc(l.hora || '')} · ${esc(l.tipo || '')}${l.nro_transaccion ? ' · trans. ' + esc(l.nro_transaccion) : ''}${l.nro_factura ? ' · fact. ' + esc(l.nro_factura) : ''}</div>
+               <div class="chico">${esc(l.beneficiario || l.emisor || '')}${l.detalle ? ' — ' + esc(l.detalle) : ''}</div>`;
+        const nota = a.origen.texto ? `<div class="chico">💬 “${esc(a.origen.texto)}”</div>` : '';
+        let acciones = '';
+        if (a.estado === 'aplicado') acciones = `<div class="ok" style="margin-top:8px">Pegado ✔</div>`;
+        else if (a.candidatos.length) {
+            acciones = a.candidatos.map((c, i) => `<div class="cand ${c.confianza}"><span class="etq ${c.confianza}">${c.confianza}</span>${esc(c.motivos.join(', '))}
+                <div>${descDestino(c)}</div>
+                <button class="btn ${c.confianza === 'segura' ? 'verde' : 'sec'}" style="margin-top:8px" onclick="pegar('${a.sha}', ${i})">Pegar aquí</button></div>`).join('');
+        } else if (a.estado === 'leido' && l.es_comprobante) {
+            acciones = `<div class="chico" style="margin-top:8px">No encontré esta compra o pago en la app. Mandásela a Kay para que la registre, o cargala en Compras.</div>`;
+        }
+        const descartar = a.estado === 'aplicado' ? '' : a.estado === 'descartado'
+            ? `<button class="btn sec" style="margin-top:8px" onclick="descartar('${a.sha}', true)">Volver a la lista</button>`
+            : `<button class="btn sec" style="margin-top:8px" onclick="descartar('${a.sha}')">No es un comprobante</button>`;
+        return `<div class="caja arch">${img}<div>${leido}${nota}<div class="chico">${esc(a.origen.nombre || '')}</div>${acciones}${descartar}</div></div>`;
+    }
+
+    window.verPestana = (k) => { pestana = k; pintar(); };
+    async function abrir(lote) {
+        loteActual = lote;
+        $('resultado').style.display = 'block';
+        $('lista').innerHTML = '<div class="caja chico">Cruzando con compras y pagos…</div>';
+        datos = await api({ accion: 'ver', lote });
+        if (!datos.archivos.some(GRUPOS[pestana].f)) pestana = Object.keys(GRUPOS).find((k) => datos.archivos.some(GRUPOS[k].f)) || 'seguros';
+        pintar();
+        $('resultado').scrollIntoView({ behavior: 'smooth' });
+    }
+    window.abrirLote = (l) => abrir(l).catch((e) => alert(e.message));
+
+    window.pegar = async (sha, i) => {
+        const a = datos.archivos.find((x) => x.sha === sha);
+        const c = a && a.candidatos[i];
+        if (!c) return;
+        let reemplazar = false;
+        if (c.tiene_foto) { if (!confirm('Ese registro ya tiene una foto. ¿Reemplazarla por esta?')) return; reemplazar = true; }
+        try { await api({ accion: 'aplicar', lote: loteActual, sha, destino: c.destino, reemplazar }); await abrir(loteActual); }
+        catch (e) { alert(e.message); }
+    };
+    window.pegarSeguros = async () => {
+        const seguros = datos.archivos.filter(GRUPOS.seguros.f);
+        if (!seguros.length || !confirm(`¿Pego ${seguros.length} fotos en sus compras y pagos? (No pisa fotos que ya estén.)`)) return;
+        const b = $('btnSeguros'); b.disabled = true;
+        let ok = 0, mal = 0;
+        for (const a of seguros) {
+            b.textContent = `Pegando ${ok + mal + 1} de ${seguros.length}…`;
+            try { await api({ accion: 'aplicar', lote: loteActual, sha: a.sha, destino: a.candidatos[0].destino }); ok++; } catch (e) { mal++; }
+        }
+        b.disabled = false;
+        alert(`Pegadas: ${ok}` + (mal ? ` · no se pudieron: ${mal}` : ''));
+        await abrir(loteActual);
+    };
+    window.descartar = async (sha, deshacer) => {
+        try { await api({ accion: 'descartar', lote: loteActual, sha, deshacer: !!deshacer }); await abrir(loteActual); } catch (e) { alert(e.message); }
+    };
+
+    async function cargarLotes() {
+        try {
+            const { lotes } = await api({ accion: 'lotes' });
+            $('lotes').innerHTML = lotes.length ? lotes.map((l) => `<div style="margin-top:8px"><a href="#" onclick="abrirLote('${esc(l.lote)}');return false">${esc(l.nombre)}</a>
+                · ${l.archivos} archivos · ${new Date(l.creado).toLocaleDateString('es-BO')}</div>`).join('') : 'Todavía no hay.';
+        } catch (e) { $('lotes').textContent = e.message; }
+    }
+    cargarLotes();
+})();
+</script>
+</body>
+</html>

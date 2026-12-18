@@ -382,7 +382,10 @@ async function adjuntarComprobante(almacen, b, quienCrudo) {
     const url = await almacen.subirArchivo(ruta, foto.buf, foto.mime, { token: crypto.randomUUID() });
     const m = { [`compras/${b.id}/comprobante`]: { ruta, url }, [`compras/${b.id}/comprobante_agregado`]: { por: quien, fecha: almacen.ahora(), reemplazo: !!c.comprobante } };
     if (c.factura) m[`compras_facturadas/${b.id}/comprobante`] = url;
-    if (c.proyecto) m[`proyectos/${c.proyecto.cid}/${c.proyecto.pid}/historial_compras/${b.id}/comprobante`] = url;
+    // el espejo del proyecto solo si existe (si no, quedaría un registro a medias con solo la foto)
+    if (c.proyecto && (await almacen.leer(`proyectos/${c.proyecto.cid}/${c.proyecto.pid}/historial_compras/${b.id}`))) {
+        m[`proyectos/${c.proyecto.cid}/${c.proyecto.pid}/historial_compras/${b.id}/comprobante`] = url;
+    }
     await almacen.actualizarVarios(m);
     return { ok: true, id: b.id, comprobante: url, resumen: resumen(Object.assign({}, c, { comprobante: { ruta, url } })) };
 }

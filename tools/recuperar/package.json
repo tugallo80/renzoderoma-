@@ -1,0 +1,7 @@
+{
+  "name": "probar-recuperar",
+  "private": true,
+  "type": "module",
+  "description": "Pruebas de recuperar comprobantes (functions/recuperar) con la base en memoria y un lector falso (sin IA).",
+  "scripts": { "test": "node probar.mjs" }
+}
