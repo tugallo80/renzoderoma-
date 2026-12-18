@@ -174,6 +174,12 @@ corregí y reintentá; si falta un dato, preguntalo.
 - **`adjuntar_comprobante`** `{tipo: compra|deposito|devolucion|gasto, id, worker_id?, foto, reemplazar?}` → pega la foto (o PDF)
   que faltaba a una compra (`id` = compra_id, de `rendicion_proyecto`) o a un movimiento de la rendición (`worker_id` e `id`, de
   `ver_rendicion` → `sin_comprobante`). No pisa una foto que ya está salvo `reemplazar: true`. En la app: botón "Comprobante".
+- **`recuperar_comprobantes`** — las fotos de un chat de WhatsApp que el dueño subió en la app (Recuperar comprobantes), ya
+  leídas y cruzadas. `{accion: "ver"}` lista los lotes; `{accion: "ver", lote, grupo?: pendientes|seguros|dudas|sin_registro|aplicados,
+  contexto?: true}` muestra cada foto con lo leído y sus candidatos (y los proyectos y licitaciones para decidir).
+  `{accion: "aplicar_seguros", lote}` pega los seguros y las propuestas guardadas (de a 25: repetir hasta `quedan: 0`).
+  `{accion: "decidir", lote, decisiones: [{sha, accion: pegar {destino} | ya_estaba {destino} | registrar_compra {cid, pid | categoria,
+  proveedor, nota} | registrar_pago {cid, pid, lid, concepto} | descartar}]}`. Escribe: con el sí del dueño. Ante la duda, no decidas.
 
 ## Rendición e informe final
 - **`rendicion_proyecto`** `{cid, pid}` → SOLO LECTURA: presupuesto de la versión de trabajo (venta, costo sin utilidad,
