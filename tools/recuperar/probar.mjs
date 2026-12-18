@@ -128,6 +128,22 @@ prueba('aplicar pega en compra, pago y rendición; no pisa; el destino usado no 
     assert.ok(!b.candidatos.some((c) => c.destino.id === 'c1'));
 });
 
+prueba('una foto que dio error se vuelve a leer; el mismo chat sigue en el mismo lote', async () => {
+    const lect = {};
+    const { api, llamadas } = armar(lect);
+    const { lote } = ok(await api({ accion: 'crear_lote', nombre: 'Chat X', reusar: true }));
+    const s = ok(await api({ accion: 'leer', lote, foto: foto('h') }));
+    assert.ok(s.error);
+    lect['foto-h'] = { tipo: 'qr', monto: 10, fecha: '2026-12-01' };
+    const { lote: mismo, reusado } = ok(await api({ accion: 'crear_lote', nombre: 'Chat X', reusar: true }));
+    assert.equal(mismo, lote); assert.equal(reusado, true);
+    const s2 = ok(await api({ accion: 'leer', lote, foto: foto('h') }));
+    assert.equal(s2.lectura.monto, 10);
+    assert.equal(ok(await api({ accion: 'leer', lote, foto: foto('h') })).repetida, true);
+    assert.equal(llamadas(), 2);
+    assert.equal(ok(await api({ accion: 'ver', lote })).resumen.errores, 0);
+});
+
 prueba('descartar y deshacer; validaciones', async () => {
     const { api } = armar(LECT);
     const { lote } = ok(await api({ accion: 'crear_lote' }));

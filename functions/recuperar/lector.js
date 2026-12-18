@@ -12,7 +12,8 @@ facturas, recibos, notas de venta y proformas. Respondé SOLO un objeto JSON, si
  "emisor": "quién emite o vende (o el banco)", "beneficiario": "a quién se le pagó (nombre del destinatario del QR o la transferencia)",
  "detalle": "una línea: qué se compró o el concepto"}
 es_comprobante=false si es una foto de obra, un plano, una persona, un sticker o algo que no prueba un pago.
-Si un dato no se ve, ponelo en null. No inventes. Las fechas bolivianas vienen como DD/MM/AAAA.`;
+Si un dato no se ve, ponelo en null. No inventes. Las fechas bolivianas vienen como DD/MM/AAAA.
+Respondé directo con el JSON: sin explicar, sin pensar en voz alta, "detalle" en menos de 15 palabras.`;
 
 function lectorClaude(anthropicKey) {
     return async (buf, mime, origen) => {
@@ -22,7 +23,7 @@ function lectorClaude(anthropicKey) {
         const pista = [origen && origen.fecha ? `Enviado por WhatsApp el ${origen.fecha}${origen.hora ? " " + origen.hora : ""}.` : "",
             origen && origen.texto ? `Texto que lo acompañaba: "${origen.texto}".` : ""].filter(Boolean).join(" ");
         const r = await llamarClaudeDetalle(anthropicKey, [{ role: "user", content: [bloque, { type: "text", text: pista || "Leé este archivo." }] }],
-            SISTEMA, 600, MODELO_RAPIDO);
+            SISTEMA, 3000, MODELO_RAPIDO);
         const t = String(r.texto || "");
         const i = t.indexOf("{"), j = t.lastIndexOf("}");
         if (i < 0 || j < i) throw new Error("La IA no devolvió datos.");

@@ -155,8 +155,15 @@ const claveDestino = (d) => (d ? [d.tipo, d.id || "", d.cid || "", d.pid || "", 
 
 // ------------------------------------------------------------------ acciones
 async function crearLote(almacen, b, quien) {
+    const nombre = texto(b.nombre, 120) || "WhatsApp";
+    // el mismo chat subido otra vez (se cortó, o hubo errores): sigue en el mismo lote
+    if (b.reusar === true) {
+        const todo = (await almacen.leer("recuperar")) || {};
+        const ya = valores(todo).filter(([, l]) => l.info && l.info.nombre === nombre).sort((x, y) => (y[1].info.creado || 0) - (x[1].info.creado || 0))[0];
+        if (ya) return { ok: true, lote: ya[0], reusado: true };
+    }
     const lote = almacen.nuevaClave();
-    await almacen.escribir(`recuperar/${lote}/info`, { nombre: texto(b.nombre, 120) || "WhatsApp", creado: almacen.ahora(), por: quien });
+    await almacen.escribir(`recuperar/${lote}/info`, { nombre, creado: almacen.ahora(), por: quien });
     return { ok: true, lote };
 }
 
@@ -168,12 +175,13 @@ async function leer(almacen, b, quien, deps) {
     const origen = { nombre: texto(a.nombre, 120) || null, fecha: FECHA.test(String(a.fecha || "")) ? a.fecha : null, hora: texto(a.hora, 8) || null,
         autor: texto(a.autor, 60) || null, texto: texto(a.texto, 400) || null };
     const ya = await almacen.leer(`recuperar/${lote}/archivos/${f.sha}`);
-    if (ya) return { ok: true, sha: f.sha, repetida: true, lectura: ya.lectura || null };
+    // ya leída: no se paga de nuevo. Si había dado error, se vuelve a intentar.
+    if (ya && ya.estado !== "error") return { ok: true, sha: f.sha, repetida: true, lectura: ya.lectura || null };
     // la misma foto en otro lote: se reusa la lectura (no se paga dos veces la IA)
     const previa = await almacen.leer(`recuperar_sha/${f.sha}`);
     let lectura = previa && previa.lectura ? previa.lectura : null;
-    let ruta = previa && previa.ruta ? previa.ruta : null;
-    let url = previa && previa.url ? previa.url : null;
+    let ruta = (previa && previa.ruta) || (ya && ya.ruta) || null;
+    let url = (previa && previa.url) || (ya && ya.url) || null;
     if (!ruta) {
         ruta = `recuperar/${lote}/${f.sha}.${f.ext}`;
         url = (await almacen.subirArchivo(ruta, f.buf, f.mime, { token: crypto.randomUUID() })) || null;
