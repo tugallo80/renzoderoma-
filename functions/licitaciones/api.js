@@ -27,6 +27,7 @@
  *   registrar_pago       {lid, monto, fecha?, concepto?, tipo?: pago|adelanto|descuento_compra|descuento_rendicion, foto?, pagado_con?, nro?}
  *                        nro = número de transacción o comprobante: si ya hay un pago con ese nro, no se repite (devuelve ese)
  *   completar_pago       {lid, pago, nro?, tipo?, pagado_con?, concepto?} → corrige los datos de un pago (no el monto), con historial
+ *   adjuntar_comprobante_pago {lid, pago, foto, reemplazar?} → la foto del QR o recibo de un pago ya cargado
  *   anular_pago          {lid, pago, motivo}
  * La licitación es SOLO la mano de obra (contrato, anticipos y pagos de trabajo, extras). La plata para compras va en la
  * rendición (functions/rendiciones) y las dos se cruzan en la liquidación (functions/rendiciones/liquidacion.js).
@@ -322,6 +323,26 @@ const OPS = {
         m[hk] = hv;
         await almacen.actualizarVarios(m);
         return { ok: true, lid: b.lid, op: "completar_pago", pago: pk, cambiado: cambios };
+    },
+
+    /** Pega la foto del comprobante a un pago ya cargado (no pisa una foto que ya tenga, salvo reemplazar: true). */
+    async adjuntar_comprobante_pago(almacen, b, quien) {
+        await proyecto(almacen, b);
+        const l = await cargar(almacen, b);
+        const pk = id(b.pago, "Pago");
+        const pago = (l.pagos || {})[pk];
+        if (!pago) falla("No existe ese pago.", 404);
+        if (pago.comprobante && b.reemplazar !== true) falla("Ese pago ya tiene comprobante. Para cambiarlo, reemplazar: true.", 409);
+        const comp = C.leerComprobante(b.foto) || falla("Falta la foto del comprobante.");
+        const url = await almacen.subirArchivo(`comprobantes/${b.cid}/${b.pid}/${b.lid}/${pk}-${almacen.ahora().toString(36)}.${comp.ext}`, comp.buf, comp.mime, { token: crypto.randomUUID() });
+        const m = {};
+        const esp = await espejo(almacen, l.worker_id, b.lid);
+        [`${base(b)}/${b.lid}/pagos/${pk}`, esp ? `${esp}/pagos/${pk}` : null].filter(Boolean).forEach((r) => { m[`${r}/comprobante`] = url; });
+        const [hk, hv] = C.entradaHistorial(almacen, b.cid, b.pid, { area: "licitaciones", ref: b.lid, op: "adjuntar_comprobante_pago",
+            antes: { pago: pk, comprobante: pago.comprobante || null }, despues: { pago: pk, comprobante: url }, motivo: texto(b.motivo, 300) || null, quien });
+        m[hk] = hv;
+        await almacen.actualizarVarios(m);
+        return { ok: true, lid: b.lid, op: "adjuntar_comprobante_pago", pago: pk, comprobante: url };
     },
 
     async anular_pago(almacen, b, quien) {

@@ -107,7 +107,9 @@ exports.proyectosApi = require("./proyectos").crearApi({ requireAuth: requireAut
 exports.sociedadApi = require("./sociedad").crearApi({ applyCors });
 exports.cobrosApi = require("./cobros").crearApi({ requireAuth, applyCors });
 exports.rendicionesApi = require("./rendiciones").crearApi({ requireAuth, applyCors });
-exports.rendirLink = require("./rendiciones/link").crearApi({ applyCors });   // mini app sin login (rendir.html)
+exports.rendirLink = require("./rendiciones/link").crearApi({ applyCors });
+// Recuperar comprobantes de un chat de WhatsApp exportado (functions/recuperar): solo el dueño
+exports.recuperarApi = require("./recuperar").crearApi({ requireAuth, applyCors, ANTHROPIC_API_KEY });   // mini app sin login (rendir.html)
 
 // ── Conector MCP "Rubik" para claude.ai (docs/sesiones/05-rubik-agente-app.md) ─
 // OAuth con Firebase Auth + lista blanca hub; las cotizaciones las hace Claude con la suscripción del dueño.

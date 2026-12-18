@@ -159,6 +159,13 @@
         }
       },
       {
+        "source": "/api/recuperar",
+        "function": {
+          "functionId": "recuperarApi",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/api/rendir",
         "function": {
           "functionId": "rendirLink",
