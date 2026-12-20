@@ -6,6 +6,7 @@
  */
 const crypto = require("crypto");
 const C = require("../compras/api");
+const L = require("../licitaciones/api");
 const R = require("../rendiciones/api");
 
 const FOTO = { type: "object", properties: { datos_base64: { type: "string" }, mime: { type: "string" } }, required: ["datos_base64"],
@@ -78,22 +79,36 @@ module.exports = function crear({ falla, acotar }) {
                 name: "adjuntar_comprobante",
                 title: "Pegar el comprobante que faltaba",
                 description: "Pega la foto (o PDF) del comprobante a algo YA cargado que no la tiene: una compra del proyecto (tipo compra, id = compra_id, "
-                    + "de rendicion_proyecto) o un movimiento de la rendición de un trabajador (tipo deposito | devolucion | gasto, worker_id e id, de ver_rendicion → sin_comprobante). "
+                    + "de rendicion_proyecto), un movimiento de la rendición de un trabajador (tipo deposito | devolucion | gasto, worker_id e id, de ver_rendicion → sin_comprobante) "
+                    + "o un PAGO de mano de obra de una licitación (tipo pago: cid, pid, lid y el id del pago o su nro de transacción, de ver_licitacion). "
                     + "No pisa una foto que ya está, salvo reemplazar: true. No cambia montos. Kay lo hace con la foto que le mandan por WhatsApp.",
                 inputSchema: { type: "object", properties: {
-                    tipo: { type: "string", enum: ["compra", "deposito", "devolucion", "gasto"] },
-                    id: { type: "string", description: "compra_id, o id del movimiento de la rendición." },
+                    tipo: { type: "string", enum: ["compra", "deposito", "devolucion", "gasto", "pago"] },
+                    id: { type: "string", description: "compra_id, id del movimiento de la rendición, o id del pago de la licitación." },
+                    cid: { type: "string", description: "Solo para tipo pago." }, pid: { type: "string", description: "Solo para tipo pago." },
+                    lid: { type: "string", description: "Solo para tipo pago: id de la licitación." },
+                    nro: { type: "string", maxLength: 60, description: "Solo para tipo pago, en vez de id: nro de transacción del pago (ej. el del QR)." },
                     worker_id: { type: "string", description: "Solo para la rendición." },
                     foto: FOTO,
                     reemplazar: { type: "boolean" },
                     idempotencia: { type: "string", minLength: 6, maxLength: 200 },
                     registrado_por: { type: "object", properties: { rol: { type: "string" }, nombre: { type: "string" }, telefono: { type: "string" } } },
-                }, required: ["tipo", "id", "foto"] },
+                }, required: ["tipo", "foto"] },
                 annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
             },
             async correr(almacen, uid, e) {
                 const rp = e.registrado_por || {};
                 const quien = { uid, rol: rp.rol || "dueño", nombre: rp.nombre || null, telefono: rp.telefono || null, via: rp.rol ? "whatsapp" : "claude" };
+                if (e.tipo !== "pago" && !e.id) falla("Falta el id.");
+                if (e.tipo === "pago") {
+                    if (!e.cid || !e.pid || !e.lid) falla("Para un pago de licitación: cid, pid y lid.");
+                    if (!e.id && !e.nro) falla("Falta el id del pago o su nro de transacción.");
+                    const rp2 = await L.atender(acotar(almacen, L.RUTAS), { accion: "adjuntar_comprobante_pago", cid: e.cid, pid: e.pid, lid: e.lid, pago: e.id || undefined, nro: e.nro || undefined,
+                        foto: e.foto, reemplazar: e.reemplazar === true,
+                        idempotencia: e.idempotencia || `adjuntar-pago-${e.lid}-${e.id || e.nro}-` + crypto.createHash("sha256").update(String(e.foto && e.foto.datos_base64 || "")).digest("hex").slice(0, 16) }, quien);
+                    if (rp2.status !== 200) falla((rp2.cuerpo && rp2.cuerpo.error) || `no se pudo (${rp2.status})`);
+                    return Object.assign({ ok: true }, rp2.cuerpo);
+                }
                 const r = e.tipo === "compra"
                     ? await C.atender(acotar(almacen, C.RUTAS), { accion: "adjuntar_comprobante", id: e.id, foto: e.foto, reemplazar: e.reemplazar === true }, quien)
                     : await R.atender(acotar(almacen, R.RUTAS), { accion: "adjuntar_comprobante", worker_id: e.worker_id || falla("Falta worker_id."), tipo: e.tipo, id: e.id, foto: e.foto,

@@ -27,7 +27,7 @@
  *   registrar_pago       {lid, monto, fecha?, concepto?, tipo?: pago|adelanto|descuento_compra|descuento_rendicion, foto?, pagado_con?, nro?}
  *                        nro = número de transacción o comprobante: si ya hay un pago con ese nro, no se repite (devuelve ese)
  *   completar_pago       {lid, pago, nro?, tipo?, pagado_con?, concepto?} → corrige los datos de un pago (no el monto), con historial
- *   adjuntar_comprobante_pago {lid, pago, foto, reemplazar?} → la foto del QR o recibo de un pago ya cargado
+ *   adjuntar_comprobante_pago {lid, pago | nro, foto, reemplazar?} → la foto del QR o recibo de un pago ya cargado
  *   anular_pago          {lid, pago, motivo}
  * La licitación es SOLO la mano de obra (contrato, anticipos y pagos de trabajo, extras). La plata para compras va en la
  * rendición (functions/rendiciones) y las dos se cruzan en la liquidación (functions/rendiciones/liquidacion.js).
@@ -329,7 +329,14 @@ const OPS = {
     async adjuntar_comprobante_pago(almacen, b, quien) {
         await proyecto(almacen, b);
         const l = await cargar(almacen, b);
-        const pk = id(b.pago, "Pago");
+        // el pago por su clave o por el nro de transacción (ej. el del QR)
+        let pk = b.pago ? id(b.pago, "Pago") : null;
+        if ((!pk || !(l.pagos || {})[pk]) && b.nro) {
+            const nro = nroDe(b.nro);
+            const ya = Object.entries(l.pagos || {}).find(([, p]) => p && nro && nroDe(p.nro) === nro);
+            if (ya) pk = ya[0];
+        }
+        if (!pk) falla("Falta el pago (id) o su nro de transacción.");
         const pago = (l.pagos || {})[pk];
         if (!pago) falla("No existe ese pago.", 404);
         if (pago.comprobante && b.reemplazar !== true) falla("Ese pago ya tiene comprobante. Para cambiarlo, reemplazar: true.", 409);
