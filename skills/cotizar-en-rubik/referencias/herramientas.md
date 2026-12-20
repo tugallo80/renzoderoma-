@@ -171,7 +171,7 @@ corregí y reintentá; si falta un dato, preguntalo.
   la app y Kay: egreso, gasto del proyecto (con cid/pid), crédito fiscal si tiene número de factura, proveedor y precios.
   Solo con lo que dice la factura o el dueño. La misma factura no se carga dos veces (`repetida`). Sin proyecto, pasá
   `categoria` (gasto de funcionamiento). Anular: desde la app (Tesorería). Sin `foto` queda sin comprobante: avisale al dueño.
-- **`adjuntar_comprobante`** `{tipo: compra|deposito|devolucion|gasto, id, worker_id?, foto, reemplazar?}` → pega la foto (o PDF)
+- **`adjuntar_comprobante`** `{tipo: compra|deposito|devolucion|gasto|pago, id, worker_id?, cid?, pid?, lid?, nro?, foto, reemplazar?}` (pago = de mano de obra de una licitación: cid, pid, lid y el id del pago o su nro de transacción) → pega la foto (o PDF)
   que faltaba a una compra (`id` = compra_id, de `rendicion_proyecto`) o a un movimiento de la rendición (`worker_id` e `id`, de
   `ver_rendicion` → `sin_comprobante`). No pisa una foto que ya está salvo `reemplazar: true`. En la app: botón "Comprobante".
 - **`recuperar_comprobantes`** — las fotos de un chat de WhatsApp que el dueño subió en la app (Recuperar comprobantes), ya

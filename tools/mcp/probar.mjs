@@ -1815,6 +1815,32 @@ prueba('ver_cronograma / editar_cronograma / ver_orden_produccion / generar_pdf_
     assert.match((await llamar(ent, 'exportar_consolidado', { mes: '2026-13' })).texto, /AAAA-MM/);
 });
 
+prueba('pagos de licitación con foto: registrar_pago con foto y adjuntar_comprobante tipo pago (por id o nro de transacción)', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const D = ent.almacen.datos;
+    const RP = { rol: 'dueño', nombre: 'Renzo' };
+    D.personal = { Datecolor: { nombre: 'Datecolor Industria Gráfica', tipo: 'graficos' } };
+    const jpg = (await require('../../functions/node_modules/sharp')({ create: { width: 20, height: 20, channels: 3, background: '#fff' } }).jpeg().toBuffer()).toString('base64');
+    const c = await ok(ent, 'crear_licitacion', { ...P, worker_id: 'Datecolor', tipo: 'grafico', estado: 'aprobado', alcance: [{ descripcion: 'Juego de burbuja', monto: 400 }], idempotencia: 'wamid.lp1', registrado_por: RP });
+    // con foto directo
+    const p1 = await ok(ent, 'modificar_licitacion', { ...P, lid: c.lid, operacion: 'registrar_pago', monto: 200, nro: '480305735', pagado_con: { medio: 'qr' }, foto: { datos_base64: jpg }, idempotencia: 'wamid.lp2', registrado_por: RP });
+    assert.match(p1.comprobante, /^https:\/\/firebasestorage/);
+    assert.equal(D.personal.Datecolor.solicitudes[c.lid].pagos[p1.pago].comprobante, p1.comprobante, 'también en la copia del trabajador');
+    // sin foto, y después la foto por el nro de transacción
+    const p2 = await ok(ent, 'modificar_licitacion', { ...P, lid: c.lid, operacion: 'registrar_pago', monto: 200, nro: '480305736', pagado_con: { medio: 'qr' }, idempotencia: 'wamid.lp3', registrado_por: RP });
+    assert.equal(p2.comprobante, null);
+    const a = await ok(ent, 'adjuntar_comprobante', { tipo: 'pago', ...P, lid: c.lid, nro: '480305736', foto: { datos_base64: jpg }, registrado_por: RP });
+    assert.equal(a.pago, p2.pago);
+    const pago = D.proyectos.cliDemo.proyDemo.licitaciones[c.lid].pagos[p2.pago];
+    assert.match(pago.comprobante, /^https:\/\/firebasestorage/); assert.equal(pago.monto, 200, 'no cambia el monto');
+    assert.match((await llamar(ent, 'adjuntar_comprobante', { tipo: 'pago', ...P, lid: c.lid, id: p2.pago, foto: { datos_base64: jpg } })).texto, /ya tiene comprobante/);
+    assert.ok((await ok(ent, 'adjuntar_comprobante', { tipo: 'pago', ...P, lid: c.lid, id: p2.pago, foto: { datos_base64: jpg }, reemplazar: true })).comprobante);
+    assert.match((await llamar(ent, 'adjuntar_comprobante', { tipo: 'pago', ...P, foto: { datos_base64: jpg } })).texto, /cid, pid y lid/);
+    assert.match((await llamar(ent, 'adjuntar_comprobante', { tipo: 'pago', ...P, lid: c.lid, nro: '999', foto: { datos_base64: jpg } })).texto, /pago|No existe/);
+    assert.match((await llamar(ent, 'adjuntar_comprobante', { tipo: 'compra', foto: { datos_base64: jpg } })).texto, /Falta el id/);
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
 prueba('token de servicio (oficina): formato, secreto, todas las herramientas de la cuenta de Renzo; todos los clientes o una lista', async () => {
