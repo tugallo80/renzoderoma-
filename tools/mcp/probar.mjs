@@ -1841,6 +1841,36 @@ prueba('pagos de licitación con foto: registrar_pago con foto y adjuntar_compro
     assert.match((await llamar(ent, 'adjuntar_comprobante', { tipo: 'compra', foto: { datos_base64: jpg } })).texto, /Falta el id/);
 });
 
+prueba('estado_cuenta_contratista: por proyecto contratado/pagado/saldo, pagos con medio/nro/comprobante, filtros y PDF de Tesorería; solo lectura', async () => {
+    const ent = crearEntorno();
+    const D = ent.almacen.datos;
+    D.personal = { Datecolor_Industria_Grafica: { nombre: 'Datecolor Industria Gráfica', tipo: 'graficos', propietario: 'Juan Jesús Morales Arredondo' }, wOtro: { nombre: 'Otro Taller' } };
+    D.proyectos.cliDemo.proyDemo.licitaciones = {
+        L1: { worker_id: 'Datecolor_Industria_Grafica', worker_name: 'Datecolor Industria Gráfica', estado: 'aprobado', precio_final: 1000, extras: { x1: { monto: 100 } },
+            tareas: { m_1: { desc: 'Vinil', subtotal: 1000, cant: 1, pu: 1000 } },
+            pagos: { p1: { monto: 500, fecha: '2026-12-01', pagado_con: { medio: 'qr' }, nro: '480305735', comprobante: 'https://firebasestorage.googleapis.com/x' }, p2: { monto: 300, fecha: '2026-12-19', pagado_con: { medio: 'qr' }, nro: '480305736' } } },
+        L2: { worker_id: 'wOtro', worker_name: 'Otro Taller', estado: 'aprobado', precio_final: 999 },
+    };
+    D.proyectos.cliDemo.proyOtro.licitaciones = { L3: { worker_id: 'Datecolor_Industria_Grafica', worker_name: 'Datecolor Industria Gráfica', estado: 'enviado', precio_propuesto: 400 } };
+    D.proyectos.cliDemo.proyOtro.espacio = 'sociedad';
+    const antes = JSON.stringify(D);
+    const r = await ok(ent, 'estado_cuenta_contratista', { trabajador: 'datecolor' });
+    assert.equal(r.worker_id, 'Datecolor_Industria_Grafica'); assert.equal(r.propietario, 'Juan Jesús Morales Arredondo');
+    assert.deepEqual(r.totales, { licitaciones: 2, contratado: 1100, pagado: 800, saldo: 300 });
+    const pd = r.proyectos.find((x) => x.pid === 'proyDemo');
+    assert.deepEqual([pd.contratado, pd.pagado, pd.saldo], [1100, 800, 300]);
+    assert.ok(r.proyectos.find((x) => x.pid === 'proyOtro').sin_contrato, 'propuesta enviada sin pagos: no cuenta');
+    assert.deepEqual(r.pagos.map((p) => [p.fecha, p.monto, p.medio, p.nro, p.comprobante]), [['2026-12-01', 500, 'qr', '480305735', 'sí'], ['2026-12-19', 300, 'qr', '480305736', 'no']]);
+    assert.equal(r.pagos_sin_comprobante, 1);
+    assert.ok(r.pdf && r.pdf.url, JSON.stringify(r.pdf)); assert.match(r.pdf.url, /documentos%2Fcontratistas%2FDatecolor_Industria_Grafica%2F/);
+    // filtros
+    const f = await ok(ent, 'estado_cuenta_contratista', { trabajador: 'Datecolor_Industria_Grafica', desde: '2026-12-10', espacio: 'rubik', sin_pdf: true });
+    assert.equal(f.totales.licitaciones, 1); assert.equal(f.totales.pagado_en_periodo, 300); assert.equal(f.pagos.length, 1); assert.equal(f.pdf, undefined);
+    assert.match((await llamar(ent, 'estado_cuenta_contratista', { trabajador: 'nadie' })).texto, /No hay nadie/);
+    assert.match((await llamar(ent, 'estado_cuenta_contratista', { trabajador: 'datecolor', desde: '12/2026' })).texto, /AAAA-MM-DD/);
+    assert.equal(JSON.stringify(D), antes, 'no cambia datos');
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
 prueba('token de servicio (oficina): formato, secreto, todas las herramientas de la cuenta de Renzo; todos los clientes o una lista', async () => {

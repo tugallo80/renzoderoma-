@@ -37,6 +37,7 @@ const RUTAS_MCP = [
     /^personal$/,              // buscar_trabajador / crear_licitacion (solo salen id, nombre y tipo)
     /^personal\/[^/]+(\/(tipo|especialidad|telefono|sueldo|creado_por|creado|actualizado_por|propietario|empresa|nit|email|direccion|nota))?$/,       // registrar_trabajador (alta en Personal)
     /^operaciones_idem(\/|$)/,  // idempotencia de las operaciones (functions/operaciones)
+    /^proyectos$/,   // estado_cuenta_contratista: todas las licitaciones de un trabajador (solo lectura)
     /^caja_chica$/, /^supervisores$/, /^cobros\/[A-Za-z0-9_-]+\/medio$/,   // ver_cobros_proyecto / ver_saldos (solo lectura: functions/mcp/cobros.js)
     /^compras_facturadas$/, /^compras$/, /^compras\/[A-Za-z0-9_-]+\/comprobante$/, /^ingresos$/, /^documentos_impuestos\/[0-9_a-]+$/,   // paquete_contador (functions/impuestos), solo lectura + caché
     ...require("../compras/api").RUTAS,   // registrar_compra (functions/mcp/compras.js): la misma regla que la app y Kay
@@ -48,7 +49,7 @@ const RUTAS_MCP = [
 /** Storage: escribe y lee las del agente (adjuntos de las cotizaciones); las de los Requerimientos solo las LEE. */
 const ARCHIVOS_MCP = ARCHIVOS_AGENTE.concat([
     /^presupuesto\/render_req_[A-Za-z0-9_-]+\.jpg$/,   // render aprobado → imagen del ítem (aprobar_render)
-], require("./imagenes-propias").ARCHIVOS, [require("../documentos").ARCHIVOS[0]], require("../licitaciones/api").ARCHIVOS, require("../impuestos").ARCHIVOS, require("../compras/api").ARCHIVOS, require("./rendicion").ARCHIVOS, require("./produccion").ARCHIVOS, require("../sociedad/api").ARCHIVOS, require("../rendiciones/liquidacion").ARCHIVOS, require("../recuperar/api").ARCHIVOS);   // comprobantes de pagos de licitaciones
+], require("./imagenes-propias").ARCHIVOS, require("../documentos").ARCHIVOS, require("../licitaciones/api").ARCHIVOS, require("../impuestos").ARCHIVOS, require("../compras/api").ARCHIVOS, require("./rendicion").ARCHIVOS, require("./produccion").ARCHIVOS, require("../sociedad/api").ARCHIVOS, require("../rendiciones/liquidacion").ARCHIVOS, require("../recuperar/api").ARCHIVOS);   // comprobantes de pagos de licitaciones
 const ARCHIVOS_MCP_LECTURA = REQ.ARCHIVOS;
 
 const INSTRUCCIONES = `Conector de la app de Rubik Bolivia (taller de stands, mobiliario, letreros). Con él cotizás en la app del dueño, con sus reglas:
