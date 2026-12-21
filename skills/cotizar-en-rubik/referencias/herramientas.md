@@ -204,6 +204,11 @@ corregí y reintentá; si falta un dato, preguntalo.
 - **`exportar_consolidado`** `{cid, pid}` → consolidado del proyecto (ítems, totales, pagos, saldo) en PDF + Excel; `{mes}` →
   balance del mes en Excel.
 
+## Clientes: estado de cuenta
+- **`estado_cuenta_cliente`** `{cid | cliente, estados?: [entregado (por defecto), cerrado, produccion… | todos], desde?, hasta?,
+  espacio?, solo_con_saldo?, sin_pdf?}` → SOLO LECTURA, la fórmula de Tesorería → Cobros en TODOS los proyectos del cliente
+  (Rubik y sociedad): venta, cobrado, saldo y cada cobro, total y PDF. Usalo en vez de armarlo a mano.
+
 ## Contratistas
 - **`estado_cuenta_contratista`** `{trabajador, desde?, hasta?, espacio?, sin_pdf?}` → SOLO LECTURA: por proyecto lo contratado,
   pagado y el saldo, cada pago (fecha, monto, medio, nro, comprobante sí/no) y el PDF de Tesorería → Contratistas. Usalo en

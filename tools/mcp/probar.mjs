@@ -1871,6 +1871,39 @@ prueba('estado_cuenta_contratista: por proyecto contratado/pagado/saldo, pagos c
     assert.equal(JSON.stringify(D), antes, 'no cambia datos');
 });
 
+prueba('estado_cuenta_cliente: todos los proyectos entregados (Rubik y sociedad), monto de cierre, cobros, solo_con_saldo y PDF; solo lectura', async () => {
+    const ent = crearEntorno();
+    const D = ent.almacen.datos;
+    const it = (pu) => ({ items: [{ type: 'item', desc: 'X', cant: 1, pu }] });
+    D.proyectos.cliDemo = {
+        a: { nombre: 'NEXCORP', estado: 'entregado', presupuesto: it(1000), pagos: { p1: { monto: 400, fecha: '2026-12-01', nota: 'Anticipo', cobro_id: 'c1' } } },
+        b: { nombre: 'VITRINAS', estado: 'entregado', presupuesto: it(5000), monto_cierre: 6000 },
+        c: { nombre: 'PEPSI BLACK', estado: 'entregado', espacio: 'sociedad', presupuesto: Object.assign(it(1000), { impuestos: true }), pagos: { p1: { monto: 1160, fecha: '2026-12-05' } } },
+        d: { nombre: 'VIEJO', estado: 'cerrado', presupuesto: it(300) },
+        e: { nombre: 'EN COTIZACIÓN', estado: 'cotizacion', presupuesto: it(999) },
+    };
+    D.cobros = { c1: { medio: 'qr' } };
+    const antes = JSON.stringify(D);
+    const r = await ok(ent, 'estado_cuenta_cliente', { cliente: 'cliente demo' });
+    assert.equal(r.cid, 'cliDemo'); assert.deepEqual(r.estados, ['entregado']);
+    assert.deepEqual(r.totales, { proyectos: 3, venta: 8160, cobrado: 1560, saldo: 6600 });
+    assert.deepEqual(r.proyectos.map((x) => [x.proyecto, x.venta, x.cobrado, x.saldo]), [['VITRINAS', 6000, 0, 6000], ['NEXCORP', 1000, 400, 600], ['PEPSI BLACK', 1160, 1160, 0]]);
+    assert.equal(r.proyectos.find((x) => x.proyecto === 'VITRINAS').de_donde, 'monto de cierre');
+    assert.equal(r.proyectos.find((x) => x.proyecto === 'PEPSI BLACK').espacio, 'sociedad', 'también los de la sociedad');
+    assert.equal(r.cobros.find((c) => c.proyecto === 'NEXCORP').medio, 'qr');
+    assert.ok(r.pdf && r.pdf.url); assert.match(r.pdf.url, /documentos%2Fclientes%2FcliDemo%2Festado_cuenta_/);
+    const txt = ent.almacen.archivos.get(`documentos/clientes/cliDemo/${r.pdf.nombre}`).buf.toString('latin1');
+    assert.ok(txt.includes('ESTADO DE CUENTA') && txt.includes('VITRINAS') && txt.includes('NEXCORP'));
+    // solo con saldo, más estados y espacio
+    const s = await ok(ent, 'estado_cuenta_cliente', { cid: 'cliDemo', estados: ['entregado', 'cerrado'], solo_con_saldo: true, sin_pdf: true });
+    assert.deepEqual(s.proyectos.map((x) => x.proyecto), ['VITRINAS', 'NEXCORP', 'VIEJO']); assert.equal(s.pdf, undefined);
+    assert.equal((await ok(ent, 'estado_cuenta_cliente', { cid: 'cliDemo', espacio: 'sociedad', sin_pdf: true })).totales.proyectos, 1);
+    assert.equal((await ok(ent, 'estado_cuenta_cliente', { cid: 'cliDemo', estados: ['todos'], sin_pdf: true })).totales.proyectos, 5);
+    assert.match((await ok(ent, 'estado_cuenta_cliente', { cid: 'cliDemo', estados: ['produccion'] })).aviso, /No hay proyectos/);
+    assert.match((await llamar(ent, 'estado_cuenta_cliente', { cliente: 'nadie' })).texto, /No encontré/);
+    assert.equal(JSON.stringify(D), antes, 'no cambia datos');
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
 prueba('token de servicio (oficina): formato, secreto, todas las herramientas de la cuenta de Renzo; todos los clientes o una lista', async () => {
