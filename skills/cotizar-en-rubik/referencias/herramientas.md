@@ -204,6 +204,11 @@ corregí y reintentá; si falta un dato, preguntalo.
 - **`exportar_consolidado`** `{cid, pid}` → consolidado del proyecto (ítems, totales, pagos, saldo) en PDF + Excel; `{mes}` →
   balance del mes en Excel.
 
+## Contratistas
+- **`estado_cuenta_contratista`** `{trabajador, desde?, hasta?, espacio?, sin_pdf?}` → SOLO LECTURA: por proyecto lo contratado,
+  pagado y el saldo, cada pago (fecha, monto, medio, nro, comprobante sí/no) y el PDF de Tesorería → Contratistas. Usalo en
+  vez de juntar licitaciones a mano.
+
 ## Ejemplo corto
 
 ```
