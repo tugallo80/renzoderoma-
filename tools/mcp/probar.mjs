@@ -1904,6 +1904,47 @@ prueba('estado_cuenta_cliente: todos los proyectos entregados (Rubik y sociedad)
     assert.equal(JSON.stringify(D), antes, 'no cambia datos');
 });
 
+prueba('rendicion_sociedad: el ejemplo de Renzo (11.600 → Strativa 2.000, Rubik 9.600), marcado en rendicion_proyecto, costos pagados por Strativa, PDF; solo lectura', async () => {
+    const ent = crearEntorno();
+    const D = ent.almacen.datos;
+    D.proyectos.cliDemo = {
+        s1: { nombre: 'PEPSI BLACK', estado: 'entregado', espacio: 'sociedad', fecha_creacion: '2026-12-01T00:00:00.000Z',
+            presupuesto: { impuestos: true, items: [{ type: 'item', desc: 'Rebranding', cant: 1, pu: 10000 }] }, pagos: { p1: { monto: 11600, fecha: '2026-12-10' } } },
+        s2: { nombre: 'KOVE', estado: 'produccion', espacio: 'sociedad', fecha_creacion: '2026-12-05T00:00:00.000Z',
+            presupuesto: { items: [{ type: 'item', desc: 'Stand', cant: 1, pu: 3000 }] }, pagos: { p1: { monto: 1500, fecha: '2026-12-12' } } },
+        r1: { nombre: 'DE RUBIK', estado: 'entregado', presupuesto: { items: [{ type: 'item', desc: 'X', cant: 1, pu: 999 }] } },
+    };
+    await ok(ent, 'registrar_compra', { cid: 'cliDemo', pid: 's1', proveedor: 'Imprenta SRL', nit: '1020304050', factura: '11', fecha: '2026-12-03', total: 6000, medio_pago: 'qr' });
+    await ok(ent, 'registrar_compra', { cid: 'cliDemo', pid: 's2', proveedor: 'Ferretería', fecha: '2026-12-06', total: 1000, medio_pago: 'efectivo', pagado_por: 'Strativa (Leonardo)' });
+    const antes = JSON.stringify(D);
+    // rendicion_proyecto marcado y con el reparto
+    const r = await ok(ent, 'rendicion_proyecto', { cid: 'cliDemo', pid: 's1' });
+    assert.equal(r.etiqueta, 'Sociedad Rubik × Strativa');
+    const S = r.sociedad;
+    assert.deepEqual([S.venta, S.impuestos, S.venta_sin_impuestos, S.costos, S.utilidad], [11600, 1600, 10000, 6000, 4000]);
+    assert.deepEqual([S.reparto.strativa, S.reparto.rubik, S.corresponde.strativa, S.corresponde.rubik, S.a_transferir_strativa], [2000, 2000, 2000, 9600, 2000]);
+    assert.equal((await ok(ent, 'rendicion_proyecto', { cid: 'cliDemo', pid: 'r1' })).etiqueta, undefined, 'los de Rubik no salen marcados');
+    // consolidado de la sociedad
+    const t = await ok(ent, 'rendicion_sociedad', {});
+    assert.equal(t.total.proyectos, 2, 'solo los de la sociedad');
+    const k = t.proyectos.find((x) => x.pid === 's2');
+    // KOVE: sin impuestos 3000, costos 1000 (pagados por Strativa) → utilidad 2000 → 1000/1000; Strativa 1000 + 1000; cobrado 50 % → transfiere 1000
+    assert.deepEqual([k.impuestos, k.utilidad, k.costos_pagados_por.strativa, k.corresponde.strativa, k.corresponde.rubik, k.a_transferir_strativa], [0, 2000, 1000, 2000, 1000, 1000]);
+    assert.equal(k.costos_detalle.compras[0].pagado_por, 'Strativa (Leonardo)');
+    assert.deepEqual([t.total.venta, t.total.utilidad, t.total.corresponde_strativa, t.total.corresponde_rubik, t.total.a_transferir_strativa], [14600, 6000, 4000, 10600, 3000]);
+    assert.ok(t.pdf && t.pdf.url); assert.match(t.pdf.url, /documentos%2Fsociedad%2Frendiciones%2Frendicion_sociedad_/);
+    const txt = ent.almacen.archivos.get(`documentos/sociedad/rendiciones/${t.pdf.nombre}`).buf.toString('latin1');
+    assert.ok(txt.includes('PEPSI BLACK') && txt.includes('KOVE') && txt.includes('TRANSFERIR'));
+    // filtros
+    assert.equal((await ok(ent, 'rendicion_sociedad', { desde: '2026-12-04', sin_pdf: true })).total.proyectos, 1);
+    const uno = await ok(ent, 'rendicion_sociedad', { proyectos: [{ cid: 'cliDemo', pid: 's1' }, { cid: 'cliDemo', pid: 'r1' }], sin_pdf: true });
+    assert.equal(uno.total.proyectos, 1); assert.match(uno.no_incluidos[0].motivo, /no es de la sociedad/);
+    // informe final marcado
+    const inf = await ok(ent, 'informe_final_proyecto', { cid: 'cliDemo', pid: 's1' });
+    assert.ok(ent.almacen.archivos.get(`documentos/cliDemo/s1/${inf.nombre}`).buf.toString('latin1').includes('SOCIEDAD RUBIK'));
+    assert.equal(JSON.stringify(D), antes, 'no cambia datos');
+});
+
 // ------------------------------------------------------------------ correr
 let bien = 0;
 prueba('token de servicio (oficina): formato, secreto, todas las herramientas de la cuenta de Renzo; todos los clientes o una lista', async () => {
