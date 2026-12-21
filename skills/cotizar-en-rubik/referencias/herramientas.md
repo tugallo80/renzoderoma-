@@ -188,6 +188,12 @@ corregí y reintentá; si falta un dato, preguntalo.
   comprobante, contratos con saldo, caja chica por aprobar, saldo por cobrar).
 - **`informe_final_proyecto`** `{cid, pid}` → el mismo informe en PDF (enlace de descarga).
 
+## Rendición de la sociedad
+- **`rendicion_sociedad`** `{cid? | cliente?, pid? | proyectos?, desde?, hasta?, sin_pdf?}` → SOLO LECTURA, proyectos del espacio
+  sociedad: impuestos (IVA 13% + IT 3%) enteros para Rubik, utilidad = venta sin impuestos − costos, 50/50 Strativa/Rubik, lo
+  que le corresponde a cada uno, cobrado, saldo y lo que hay que transferir a Strativa, con el detalle de costos y PDF.
+  `rendicion_proyecto` e `informe_final_proyecto` también lo muestran para un proyecto de la sociedad (marcado).
+
 ## Espacios (Rubik o sociedad)
 - Si el pedido viene de Strativa, Leonardo o Sergio, o la marca es de la Sociedad Rubik × Strativa, el cliente o proyecto
   nuevo va en el espacio `sociedad` (`crear_cliente`/`crear_proyecto` con `espacio`); si no está claro, preguntá en una
