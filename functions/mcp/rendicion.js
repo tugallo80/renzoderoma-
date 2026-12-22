@@ -52,7 +52,7 @@ async function rendicion(al, cid, pid) {
         if (comp && comp.estado === "anulada") continue;
         const fac = comp && comp.factura;
         gastos.push({ tipo: "compra", id: c.compra_id || hid, fecha: dia(c.fecha), proveedor: c.proveedor || (comp && comp.proveedor_nombre) || null,
-            detalle: c.nota || (comp && comp.nota) || null, monto: r2(c.total),
+            detalle: motivoCompra(c, comp), monto: r2(c.total),
             documento: fac ? "factura" : "recibo", nro: fac ? fac.nro || null : null, nit: fac ? fac.nit || null : null, credito_fiscal: !!fac,
             medio: (comp && comp.pagado_con && comp.pagado_con.medio) || null, pagado_por: (comp && comp.pagado_con && comp.pagado_con.persona) || null,
             comprobante: url(c.comprobante) || url(comp && comp.comprobante) });
@@ -153,6 +153,74 @@ function repartoSociedad({ venta, conImpuestos, costoReal, gastos, manoObra, cob
     };
 }
 
+/** Motivo del gasto: la nota de la compra; si es genérica ("Compra", "Factura 123") o no hay, lo que se compró (ítems). */
+function motivoCompra(h, comp) {
+    const nota = String((comp && comp.nota) || (h && h.nota) || "").trim();
+    const generica = !nota || /^(compra|factura\s*\S*)$/i.test(nota);
+    const items = (comp && Array.isArray(comp.items) ? comp.items : []).filter((it) => it && it.material)
+        .map((it) => `${it.material}${Number(it.cantidad) && Number(it.cantidad) !== 1 ? ` ×${it.cantidad}${it.unidad && it.unidad !== "und" ? ` ${it.unidad}` : ""}` : ""}`);
+    if (!generica) return items.length ? `${nota} (${items.join(", ")})`.slice(0, 300) : nota;
+    return items.length ? items.join(", ").slice(0, 300) : (nota || null);
+}
+
+// ------------------------------------------------------------------ comprobantes dentro del PDF
+const HOSTS_COMPROBANTE = /^https:\/\/(firebasestorage\.googleapis\.com|storage\.googleapis\.com)\//;
+/** Baja un comprobante (solo de Storage del proyecto) → { tipo: "JPEG"|"PNG"|"PDF"|null, data }. Nunca tira error. */
+async function bajarComprobante(u) {
+    if (!HOSTS_COMPROBANTE.test(String(u || ""))) return { tipo: null, motivo: "enlace externo" };
+    try {
+        const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 12000);
+        const r = await fetch(u, { signal: ctrl.signal }); clearTimeout(t);
+        if (!r.ok) return { tipo: null, motivo: `HTTP ${r.status}` };
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length > 6 * 1024 * 1024) return { tipo: null, motivo: "archivo muy grande" };
+        if (buf[0] === 0xff && buf[1] === 0xd8) return { tipo: "JPEG", data: buf };
+        if (buf[0] === 0x89 && buf[1] === 0x50) return { tipo: "PNG", data: buf };
+        if (buf.slice(0, 4).toString() === "%PDF") return { tipo: "PDF" };
+        return { tipo: null, motivo: "formato no soportado" };
+    } catch (err) { return { tipo: null, motivo: "no se pudo bajar" }; }
+}
+/**
+ * Anexo "COMPROBANTES": una página por comprobante (foto de la factura, recibo o transferencia) con su leyenda; los que son PDF
+ * o no se pudieron bajar quedan con su enlace. lista: [{ titulo, url }]. bajar: inyectable (pruebas). Máximo 80.
+ */
+async function anexarComprobantes(doc, lista, bajar = bajarComprobante) {
+    const con = (lista || []).filter((x) => x && x.url).slice(0, 80);
+    if (!con.length) return { anexados: 0, solo_enlace: 0 };
+    const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+    let anexados = 0, enlaces = 0;
+    for (let i = 0; i < con.length; i += 4) {
+        const bajados = await Promise.all(con.slice(i, i + 4).map((x) => bajar(x.url)));
+        bajados.forEach((b, j) => {
+            const x = con[i + j];
+            doc.addPage();
+            doc.setFontSize(11); doc.setFont(undefined, "bold"); doc.text(`COMPROBANTE ${i + j + 1}/${con.length}`, 14, 16); doc.setFont(undefined, "normal");
+            doc.setFontSize(8.5); doc.text(doc.splitTextToSize(x.titulo || "", W - 28), 14, 22);
+            doc.setTextColor(0, 0, 200); doc.textWithLink("Abrir el original", 14, 32, { url: x.url }); doc.setTextColor(0, 0, 0);
+            if (b && (b.tipo === "JPEG" || b.tipo === "PNG")) {
+                try {
+                    const dataUrl = `data:image/${b.tipo.toLowerCase()};base64,${b.data.toString("base64")}`;
+                    const pr = doc.getImageProperties(dataUrl);
+                    const maxW = W - 28, maxH = H - 50, k = Math.min(maxW / pr.width, maxH / pr.height);
+                    doc.addImage(dataUrl, b.tipo, 14, 38, pr.width * k, pr.height * k, undefined, "FAST");
+                    anexados++; return;
+                } catch (err) { /* cae al aviso */ }
+            }
+            enlaces++;
+            doc.setFontSize(9); doc.text(b && b.tipo === "PDF" ? "Es un PDF: abrilo con el enlace de arriba." : `No se pudo incrustar (${(b && b.motivo) || "imagen inválida"}): abrilo con el enlace de arriba.`, 14, 42);
+        });
+    }
+    return { anexados, solo_enlace: enlaces };
+}
+/** Lista de comprobantes de una rendición (gastos y pagos a contratistas), con su leyenda. */
+function comprobantesDe(R, prefijo) {
+    const p = prefijo ? `${prefijo} · ` : "";
+    return R.gastos.filter((g) => g.comprobante).map((g) => ({ url: g.comprobante,
+        titulo: `${p}${g.fecha || "s/f"} · ${g.tipo.replace("_", " ")} · ${g.proveedor || g.quien || ""} · ${g.documento || ""}${g.nro ? ` ${g.nro}` : ""} · Bs ${fBs(g.monto)}${g.detalle ? ` · ${g.detalle}` : ""}` }))
+        .concat(R.mano_obra.flatMap((m) => m.pagos.filter((x) => x.comprobante).map((x) => ({ url: x.comprobante,
+            titulo: `${p}${x.fecha || "s/f"} · pago a ${m.trabajador || "trabajador"} · Bs ${fBs(x.monto)}${x.concepto ? ` · ${x.concepto}` : ""}` }))));
+}
+
 // ------------------------------------------------------------------ PDF
 const fBs = (n) => (Number(n) || 0).toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function pdfInforme(R, fecha) {
@@ -229,8 +297,8 @@ module.exports = function crear({ falla, acotar }) {
             def: {
                 name: "informe_final_proyecto",
                 title: "Informe final del proyecto (PDF)",
-                description: "Genera el INFORME FINAL de un proyecto en PDF (resumen, presupuesto vs real, margen, gastos con enlace a cada comprobante, mano de obra, cobros, saldo y lo que falta rendir) con los mismos números que rendicion_proyecto, y devuelve el enlace https de descarga y el nombre del archivo. No cambia datos del proyecto (solo guarda el PDF). En un proyecto de la Sociedad Rubik × Strativa sale marcado y con el reparto (impuestos para Rubik, utilidad 50/50, lo que le corresponde a cada uno). Para varios proyectos de la sociedad: rendicion_sociedad.",
-                inputSchema: { type: "object", properties: P, required: ["cid", "pid"] },
+                description: "Genera el INFORME FINAL de un proyecto en PDF (resumen, presupuesto vs real, margen, gastos con enlace a cada comprobante, mano de obra, cobros, saldo y lo que falta rendir; al final, un ANEXO con la foto de cada factura, recibo y comprobante de pago) con los mismos números que rendicion_proyecto, y devuelve el enlace https de descarga y el nombre del archivo. No cambia datos del proyecto (solo guarda el PDF). En un proyecto de la Sociedad Rubik × Strativa sale marcado y con el reparto (impuestos para Rubik, utilidad 50/50, lo que le corresponde a cada uno). Para varios proyectos de la sociedad: rendicion_sociedad.",
+                inputSchema: { type: "object", properties: Object.assign({ sin_comprobantes: { type: "boolean", description: "true: sin el anexo con las fotos de los comprobantes." } }, P), required: ["cid", "pid"] },
                 annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
             },
             async correr(almacen, uid, e) {
@@ -238,11 +306,12 @@ module.exports = function crear({ falla, acotar }) {
                 const ahora = almacen.ahora();
                 const fecha = new Date(ahora - 4 * 3600 * 1000).toISOString().slice(0, 10);
                 const doc = pdfInforme(R, fecha.split("-").reverse().join("/"));
+                const anexo = e.sin_comprobantes === true ? null : await anexarComprobantes(doc, comprobantesDe(R), module.exports.bajarComprobante);
                 const buf = Buffer.from(doc.output("arraybuffer"));
                 const slug = String(R.proyecto).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 60) || "proyecto";
                 const nombre = `informe_final_${slug}_${fecha}.pdf`;
                 const enlace = await almacen.subirArchivo(`documentos/${e.cid}/${e.pid}/${nombre}`, buf, "application/pdf", { token: crypto.randomUUID() });
-                return { ok: true, nombre, url: enlace, bytes: buf.length, paginas: doc.getNumberOfPages(),
+                return { ok: true, nombre, url: enlace, bytes: buf.length, paginas: doc.getNumberOfPages(), comprobantes: anexo || undefined,
                     resumen: { venta: R.presupuesto.venta, costo_real: R.real.costo_total, margen: R.real.margen, cobrado: R.cobros.cobrado, saldo_por_cobrar: R.cobros.saldo_por_cobrar, faltantes: R.faltantes.length } };
             },
         },
@@ -250,12 +319,13 @@ module.exports = function crear({ falla, acotar }) {
             def: {
                 name: "rendicion_sociedad",
                 title: "Rendición de la Sociedad Rubik × Strativa",
-                description: "SOLO LECTURA. Rendición de cuentas de los proyectos de la SOCIEDAD Rubik × Strativa (espacio sociedad), por proyecto y consolidada, con las reglas de Renzo: venta de Tesorería (monto de cierre o versión de trabajo + extras); los impuestos (IVA 13% + IT 3%) son enteros de Rubik y el crédito fiscal no se cuenta; utilidad = venta sin impuestos − costos; Strativa 50% y Rubik 50%; le corresponde a Rubik impuestos + costos que pagó + su parte, y a Strativa su parte (+ costos que haya pagado); cobrado, saldo por cobrar y lo que hay que transferir a Strativa según lo cobrado. Con el detalle de costos (compras con proveedor, nro y comprobante; contratistas con contrato, extras, pagado y saldo; caja chica y supervisores) y un PDF con enlace de descarga. Filtros: cid o cliente, subcliente (marca dentro del cliente, ej. PEPSI o CBN en STRATIVA), pid o proyectos [{cid, pid}], desde/hasta (fecha del proyecto, AAAA-MM-DD). Cada proyecto trae su subcliente y el total sale también por subcliente.",
+                description: "SOLO LECTURA. Rendición de cuentas de los proyectos de la SOCIEDAD Rubik × Strativa (espacio sociedad), por proyecto y consolidada, con las reglas de Renzo: venta de Tesorería (monto de cierre o versión de trabajo + extras); los impuestos (IVA 13% + IT 3%) son enteros de Rubik y el crédito fiscal no se cuenta; utilidad = venta sin impuestos − costos; Strativa 50% y Rubik 50%; le corresponde a Rubik impuestos + costos que pagó + su parte, y a Strativa su parte (+ costos que haya pagado); cobrado, saldo por cobrar y lo que hay que transferir a Strativa según lo cobrado. Con el detalle de costos (compras con proveedor, MOTIVO, nro y enlace al comprobante; contratistas con contrato, extras, pagado y saldo; caja chica y supervisores) y un PDF con enlace de descarga que al final ANEXA la foto de cada factura, recibo y comprobante de pago (FALTA donde no hay). Filtros: cid o cliente, subcliente (marca dentro del cliente, ej. PEPSI o CBN en STRATIVA), pid o proyectos [{cid, pid}], desde/hasta (fecha del proyecto, AAAA-MM-DD). Cada proyecto trae su subcliente y el total sale también por subcliente.",
                 inputSchema: { type: "object", properties: {
                     cid: { type: "string" }, cliente: { type: "string", maxLength: 120 }, pid: { type: "string" },
                     subcliente: { type: "string", description: "Opcional: solo los proyectos de ese subcliente (marca), ej. PEPSI." },
                     proyectos: { type: "array", maxItems: 60, items: { type: "object", properties: { cid: { type: "string" }, pid: { type: "string" } }, required: ["cid", "pid"] } },
                     desde: { type: "string" }, hasta: { type: "string" }, sin_pdf: { type: "boolean" },
+                    sin_comprobantes: { type: "boolean", description: "true: el PDF sin el anexo con las fotos de los comprobantes." },
                 } },
                 annotations: { readOnlyHint: true },
             },
@@ -315,12 +385,14 @@ module.exports = function crear({ falla, acotar }) {
                 const salida = { etiqueta: ETIQUETA_SOCIEDAD, reparto: REPARTO_SOCIEDAD, subcliente: e.subcliente ? String(e.subcliente).toUpperCase() : undefined, total,
                     por_subcliente: Object.keys(porSub).length > 1 || (Object.keys(porSub)[0] && Object.keys(porSub)[0] !== "(sin subcliente)") ? porSub : undefined,
                     proyectos: proyectos.map((R) => ({ proyecto: R.proyecto, cliente: R.cliente, subcliente: R.subcliente, cid: R.cid, pid: R.pid, ...R.sociedad, nota: undefined,
-                        costos_detalle: { compras: R.gastos.filter((g) => g.tipo === "compra").map((g) => ({ fecha: g.fecha, proveedor: g.proveedor, documento: g.documento, nro: g.nro, monto: g.monto, comprobante: g.comprobante ? "sí" : "no", pagado_por: g.pagado_por || undefined })),
-                            otros_gastos: R.gastos.filter((g) => g.tipo !== "compra").map((g) => ({ tipo: g.tipo, fecha: g.fecha, detalle: g.detalle, quien: g.quien || g.proveedor, monto: g.monto, comprobante: g.comprobante ? "sí" : "no" })),
-                            contratistas: R.mano_obra.map((m) => ({ trabajador: m.trabajador, contrato: m.contrato, extras: m.extras, pagado: m.pagado, saldo: m.saldo })) },
+                        costos_detalle: { compras: R.gastos.filter((g) => g.tipo === "compra").map((g) => ({ fecha: g.fecha, proveedor: g.proveedor, motivo: g.detalle || null, documento: g.documento, nro: g.nro, monto: g.monto, comprobante: g.comprobante || null, pagado_por: g.pagado_por || undefined })),
+                            otros_gastos: R.gastos.filter((g) => g.tipo !== "compra").map((g) => ({ tipo: g.tipo, fecha: g.fecha, detalle: g.detalle, quien: g.quien || g.proveedor, monto: g.monto, comprobante: g.comprobante || null })),
+                            contratistas: R.mano_obra.map((m) => ({ trabajador: m.trabajador, contrato: m.contrato, extras: m.extras, pagado: m.pagado, saldo: m.saldo,
+                                pagos: m.pagos.map((x) => ({ fecha: x.fecha, monto: x.monto, concepto: x.concepto, comprobante: x.comprobante || null })) })) },
+                        _comprobantes: comprobantesDe(R, R.proyecto),
                         faltantes: R.faltantes.length || undefined })),
                     no_incluidos: errores.length ? errores : undefined, nota: proyectos[0].sociedad.nota };
-                if (e.sin_pdf === true) return salida;
+                if (e.sin_pdf === true) { salida.proyectos.forEach((x) => { delete x._comprobantes; }); return salida; }
                 // PDF: consolidado + una sección por proyecto con su reparto y el detalle de costos
                 const crypto = require("crypto");
                 const { jsPDF } = require("jspdf"); require("jspdf-autotable").applyPlugin(jsPDF);
@@ -345,15 +417,29 @@ module.exports = function crear({ falla, acotar }) {
                         body: filaRep({ venta: x.venta, impuestos: x.impuestos, venta_sin_impuestos: x.venta_sin_impuestos, costos: x.costos, utilidad: x.utilidad, strativa: x.reparto.strativa, rubik: x.reparto.rubik,
                             corresponde_rubik: x.corresponde.rubik, corresponde_strativa: x.corresponde.strativa, cobrado: x.cobrado, saldo_por_cobrar: x.saldo_por_cobrar, a_transferir_strativa: x.a_transferir_strativa }) });
                     const c = x.costos_detalle;
-                    if (c.compras.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 5, head: [["Compras: fecha", "Proveedor", "Doc.", "Nro", "Bs", "Comp."]], styles: { fontSize: 7.5 }, columnStyles: { 4: { halign: "right" } },
-                        body: c.compras.map((g) => [g.fecha || "", g.proveedor || "", g.documento || "", g.nro || "", fBs(g.monto), g.comprobante]) });
+                    const enlace = (lista, campo) => (d) => {
+                        if (d.section !== "body" || d.column.index !== d.table.columns.length - 1) return;
+                        const g = lista[d.row.index];
+                        if (g && g[campo]) { doc.setTextColor(0, 0, 200); doc.textWithLink("Ver", d.cell.x + 2, d.cell.y + d.cell.height / 2 + 1, { url: g[campo] }); doc.setTextColor(0, 0, 0); }
+                    };
+                    const marca = (u) => (u ? "" : "FALTA");
+                    if (c.compras.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 5, head: [["Compras: fecha", "Proveedor", "Motivo", "Doc.", "Nro", "Bs", "Comp."]], styles: { fontSize: 7.5 }, columnStyles: { 2: { cellWidth: 55 }, 5: { halign: "right" } },
+                        body: c.compras.map((g) => [g.fecha || "", g.proveedor || "", g.motivo || "(sin motivo)", g.documento || "", g.nro || "", fBs(g.monto), marca(g.comprobante)]), didDrawCell: enlace(c.compras, "comprobante") });
                     if (c.contratistas.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 5, head: [["Contratista", "Contrato", "Extras", "Pagado", "Saldo"]], styles: { fontSize: 7.5 },
                         columnStyles: { 1: { halign: "right" }, 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" } },
                         body: c.contratistas.map((m) => [m.trabajador || "", fBs(m.contrato), fBs(m.extras), fBs(m.pagado), fBs(m.saldo)]) });
+                    const pagosC = c.contratistas.flatMap((m) => m.pagos.map((x) => Object.assign({ trabajador: m.trabajador }, x)));
+                    if (pagosC.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 3, head: [["Pagos a contratistas: fecha", "Trabajador", "Concepto", "Bs", "Comp."]], styles: { fontSize: 7.5 }, columnStyles: { 3: { halign: "right" } },
+                        body: pagosC.map((x) => [x.fecha || "", x.trabajador || "", String(x.concepto || "").slice(0, 60), fBs(x.monto), marca(x.comprobante)]), didDrawCell: enlace(pagosC, "comprobante") });
                     if (c.otros_gastos.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 5, head: [["Otros gastos", "Fecha", "Detalle", "Bs", "Comp."]], styles: { fontSize: 7.5 }, columnStyles: { 3: { halign: "right" } },
-                        body: c.otros_gastos.map((g) => [g.tipo.replace("_", " ") + (g.quien ? ` · ${g.quien}` : ""), g.fecha || "", String(g.detalle || "").slice(0, 50), fBs(g.monto), g.comprobante]) });
+                        body: c.otros_gastos.map((g) => [g.tipo.replace("_", " ") + (g.quien ? ` · ${g.quien}` : ""), g.fecha || "", String(g.detalle || "").slice(0, 50), fBs(g.monto), marca(g.comprobante)]), didDrawCell: enlace(c.otros_gastos, "comprobante") });
                 }
                 doc.setFontSize(7.5); doc.text(doc.splitTextToSize(salida.nota, W - 28), 14, doc.internal.pageSize.getHeight() - 22);
+                const todosComp = salida.proyectos.flatMap((x) => x._comprobantes);
+                salida.proyectos.forEach((x) => { delete x._comprobantes; });
+                salida.comprobantes = { con_archivo: todosComp.length, faltan: salida.proyectos.reduce((s, x) => s + x.costos_detalle.compras.filter((g) => !g.comprobante).length
+                    + x.costos_detalle.otros_gastos.filter((g) => !g.comprobante).length + x.costos_detalle.contratistas.reduce((t, m) => t + m.pagos.filter((p) => !p.comprobante).length, 0), 0) };
+                if (e.sin_comprobantes !== true) Object.assign(salida.comprobantes, await anexarComprobantes(doc, todosComp, module.exports.bajarComprobante));
                 const buf = Buffer.from(doc.output("arraybuffer"));
                 const nombre = `rendicion_sociedad_${salida.subcliente ? `${salida.subcliente.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "_")}_` : ""}${hoy}.pdf`;
                 try {
@@ -367,6 +453,8 @@ module.exports = function crear({ falla, acotar }) {
 };
 
 module.exports.RUTAS = RUTAS;
+module.exports.bajarComprobante = bajarComprobante;   // reemplazable en las pruebas
+module.exports.motivoCompra = motivoCompra;
 module.exports.ARCHIVOS = ARCHIVOS;
 module.exports.rendicion = rendicion;
 module.exports.REPARTO_SOCIEDAD = REPARTO_SOCIEDAD;

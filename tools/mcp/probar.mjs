@@ -2012,6 +2012,41 @@ prueba('rendicion_sociedad: el ejemplo de Renzo (11.600 → Strativa 2.000, Rubi
 
 // ------------------------------------------------------------------ correr
 let bien = 0;
+prueba('rendición con motivo y comprobantes: motivo desde los ítems, enlaces y anexo con las fotos (PDF), FALTA donde no hay', async () => {
+    const ent = crearEntorno();
+    const D = ent.almacen.datos;
+    const REN = require('../../functions/mcp/rendicion.js');
+    D.proyectos.cliDemo = { s1: { nombre: 'PEPSI BLACK', estado: 'entregado', espacio: 'sociedad', fecha_creacion: '2026-12-01T00:00:00.000Z',
+        presupuesto: { items: [{ type: 'item', desc: 'Rebranding', cant: 1, pu: 1000 }] },
+        licitaciones: { l1: { worker_name: 'Datecolor', pagos: { pg1: { monto: 866, fecha: '2026-12-15', concepto: 'Anticipo', comprobante: 'https://firebasestorage.googleapis.com/v0/b/x/o/pago.png?alt=media' } } } } } };
+    const c1 = await ok(ent, 'registrar_compra', { cid: 'cliDemo', pid: 's1', proveedor: 'UGARTE COLQUE', fecha: '2026-12-14', total: 194, medio_pago: 'efectivo',
+        detalle: [{ material: 'Vinil adhesivo', cantidad: 2, unidad: 'm2', precio: 97 }] });
+    await ok(ent, 'registrar_compra', { cid: 'cliDemo', pid: 's1', proveedor: 'PARADA RIOJA', fecha: '2026-12-14', total: 113, medio_pago: 'efectivo', nota: 'Pintura para el letrero' });
+    const idC1 = c1.id || Object.keys(D.compras)[0];
+    const foto = 'https://firebasestorage.googleapis.com/v0/b/x/o/recibo.jpg?alt=media';
+    D.compras[idC1].comprobante = { url: foto }; D.proyectos.cliDemo.s1.historial_compras[idC1].comprobante = foto;
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const bajadas = [];
+    const orig = REN.bajarComprobante;
+    REN.bajarComprobante = async (u) => { bajadas.push(u); return { tipo: 'PNG', data: png }; };
+    try {
+        const t = await ok(ent, 'rendicion_sociedad', {});
+        const cs = t.proyectos[0].costos_detalle.compras;
+        assert.deepEqual(cs.map((g) => g.motivo).sort(), ['Pintura para el letrero', 'Vinil adhesivo ×2 m2']);
+        assert.equal(cs.find((g) => g.proveedor === 'UGARTE COLQUE').comprobante, foto);
+        assert.equal(t.proyectos[0].costos_detalle.contratistas[0].pagos[0].concepto, 'Anticipo');
+        assert.deepEqual(t.comprobantes, { con_archivo: 2, faltan: 1, anexados: 2, solo_enlace: 0 });
+        assert.deepEqual(bajadas.sort(), [foto, 'https://firebasestorage.googleapis.com/v0/b/x/o/pago.png?alt=media'].sort());
+        const txt = ent.almacen.archivos.get(`documentos/sociedad/rendiciones/${t.pdf.nombre}`).buf.toString('latin1');
+        assert.ok(txt.includes('Motivo') && txt.includes('COMPROBANTE 1/2') && txt.includes('FALTA') && txt.includes('/Subtype /Image'), 'tabla con motivo, anexo con imagen y FALTA');
+        const inf = await ok(ent, 'informe_final_proyecto', { cid: 'cliDemo', pid: 's1' });
+        assert.deepEqual(inf.comprobantes, { anexados: 2, solo_enlace: 0 });
+        assert.equal((await ok(ent, 'informe_final_proyecto', { cid: 'cliDemo', pid: 's1', sin_comprobantes: true })).comprobantes, undefined);
+    } finally { REN.bajarComprobante = orig; }
+    // enlaces de afuera no se bajan
+    assert.equal((await REN.bajarComprobante('https://ejemplo.com/x.jpg')).tipo, null);
+});
+
 prueba('token de servicio (oficina): formato, secreto, todas las herramientas de la cuenta de Renzo; todos los clientes o una lista', async () => {
     const SV = require('../../functions/mcp/servicio.js');
     const ent = crearEntorno();
