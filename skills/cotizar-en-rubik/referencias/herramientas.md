@@ -200,6 +200,12 @@ corregí y reintentá; si falta un dato, preguntalo.
   línea «¿Rubik o sociedad?» antes de crear.
 - **`mover_proyecto_espacio`** `{cid, pid, espacio, motivo?, vista_previa?, confirmado?}` → pasa un proyecto a la sociedad (o
   a Rubik) sin cambiarlo de cliente ni de id, con respaldo. Primero `vista_previa: true`; con el sí del dueño, `confirmado: true`.
+- **Sociedad = cliente STRATIVA + subcliente**: proyecto nuevo de la sociedad → `crear_proyecto` en STRATIVA con
+  `subcliente` = la marca (PEPSI, CBN…; `listar_proyectos` devuelve los `subclientes` que ya hay). Nunca un cliente suelto en sociedad.
+  `listar_proyectos`, `estado_cuenta_cliente` y `rendicion_sociedad` filtran por `subcliente`.
+- **`mover_proyecto_cliente`** `{cid_origen, pid, cid_destino, subcliente?, motivo?, vista_previa?, confirmado?}` → pasa un
+  proyecto entero a otro cliente (mismo pid; reescribe el cid en compras, cobros, caja chica, licitaciones, requerimientos…),
+  con respaldo; el cliente origen no se borra. Si un cobro reparte entre varios proyectos, bloquea. Primero `vista_previa: true`.
 
 ## Cronograma, producción y consolidado
 - **`ver_cronograma`** `{cid, pid}` → tareas por ítem (n) con inicio, fin, responsable y avance; atrasadas. Versión de trabajo.

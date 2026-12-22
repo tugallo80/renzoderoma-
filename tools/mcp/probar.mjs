@@ -1785,6 +1785,48 @@ prueba('subcliente: crear_proyecto lo guarda (reusa la forma existente), listar_
     assert.match(H.definiciones().find((d) => d.name === 'crear_proyecto').description, /NUNCA crees un cliente suelto/);
 });
 
+prueba('mover_proyecto_cliente: vista previa, mueve el proyecto entero con el mismo pid, reescribe el cid afuera, respaldo, idempotente; cobro repartido bloquea', async () => {
+    const ent = crearEntorno();
+    const D = ent.almacen.datos;
+    const pepsi = await ok(ent, 'crear_cliente', { nombre: 'PEPSI', espacio: 'sociedad' });
+    const strat = await ok(ent, 'crear_cliente', { nombre: 'STRATIVA' });
+    const o = pepsi.cid, d = strat.cid;
+    const pr = await ok(ent, 'crear_proyecto', { cid: o, nombre: 'Columpio Pepsi', estado: 'produccion' });
+    const pid = pr.pid;
+    D.proyectos[d] = { yaHay: { nombre: 'Otro', subcliente: 'PEPSI' } };
+    D.proyectos[o][pid].licitaciones = { l1: { cid: o, pid, trabajador: 'w1' } };
+    D.proyectos[o][pid].pagos = { pg1: { monto: 100, cobro_id: 'cb1' } };
+    D.compras = { c1: { proyecto: { cid: o, pid, nombre: 'Columpio Pepsi' }, total: 50 }, c2: { proyecto: { cid: o, pid: 'otro' } } };
+    D.cobros = { cb1: { cid: o, monto: 100, aplicaciones: [{ pid, monto: 100 }] } };
+    D.personal = { w1: { nombre: 'Juan', solicitudes: { l1: { cid: o, pid } } } };
+    D.requerimientos = { r1: { cid: o, pid, cliente: { cid: o } } };
+    D.agente_costos = { '2026-12': { [`${o}_${pid}`]: { cid: o, pid, usd: 1 } } };
+    D.caja_chica = { w1: { gastos: { g1: { cid: o, pid, monto: 10 } } } };
+    const v = await ok(ent, 'mover_proyecto_cliente', { cid_origen: o, pid, cid_destino: d, subcliente: 'pepsi', vista_previa: true });
+    assert.equal(v.vista_previa, true); assert.equal(v.subcliente, 'PEPSI'); assert.equal(v.espacio, 'sociedad');
+    assert.deepEqual(v.se_reescribe, { compras: 1, cobros: 1, caja_chica: 1, licitaciones_del_trabajador: 1, requerimientos: 1, costos_agente: 1 });
+    assert.ok(D.proyectos[o][pid], 'la vista previa no mueve');
+    assert.equal((await ok(ent, 'mover_proyecto_cliente', { cid_origen: o, pid, cid_destino: d })).vista_previa, true, 'sin confirmado: vista previa');
+    const r = await ok(ent, 'mover_proyecto_cliente', { cid_origen: o, pid, cid_destino: d, subcliente: 'PEPSI', motivo: 'todo lo de la sociedad en STRATIVA', confirmado: true });
+    assert.equal(r.movido, true); assert.ok(ent.almacen.archivos.get(r.respaldo), 'respaldo');
+    const n = D.proyectos[d][pid];
+    assert.ok(!D.proyectos[o] || !D.proyectos[o][pid], 'sale del origen'); assert.ok(D.clientes[o], 'el cliente origen no se borra');
+    assert.equal(n.nombre, 'Columpio Pepsi'); assert.equal(n.espacio, 'sociedad'); assert.equal(n.subcliente, 'PEPSI'); assert.equal(n.pagos.pg1.monto, 100);
+    assert.equal(n.licitaciones.l1.cid, d); assert.equal(n.cliente_cambiado.de, o);
+    assert.equal(D.compras.c1.proyecto.cid, d); assert.equal(D.compras.c2.proyecto.cid, o, 'la de otro proyecto no');
+    assert.equal(D.cobros.cb1.cid, d); assert.equal(D.personal.w1.solicitudes.l1.cid, d);
+    assert.equal(D.requerimientos.r1.cid, d); assert.equal(D.requerimientos.r1.cliente.cid, d);
+    assert.equal(D.caja_chica.w1.gastos.g1.cid, d);
+    assert.ok(D.agente_costos['2026-12'][`${d}_${pid}`] && !D.agente_costos['2026-12'][`${o}_${pid}`]);
+    assert.equal((await ok(ent, 'listar_proyectos', { cid: d, subcliente: 'PEPSI' })).proyectos.length, 2);
+    assert.equal((await ok(ent, 'mover_proyecto_cliente', { cid_origen: o, pid, cid_destino: d, confirmado: true })).sin_cambios, true, 'idempotente');
+    // cobro que reparte entre dos proyectos: bloquea
+    const p2 = (await ok(ent, 'crear_proyecto', { cid: d, nombre: 'Proy A' })).pid, p3 = (await ok(ent, 'crear_proyecto', { cid: d, nombre: 'Proy B' })).pid;
+    D.cobros.cb2 = { cid: d, monto: 300, aplicaciones: [{ pid: p2, monto: 100 }, { pid: p3, monto: 200 }] };
+    const b = await ok(ent, 'mover_proyecto_cliente', { cid_origen: d, pid: p2, cid_destino: o, confirmado: true });
+    assert.equal(b.ok, false); assert.match(b.bloqueado[0], /cb2/); assert.ok(D.proyectos[d][p2], 'no movió');
+});
+
 prueba('ver_cronograma / editar_cronograma / ver_orden_produccion / generar_pdf_orden_produccion / exportar_consolidado', async () => {
     const ent = crearEntorno();
     const P = { cid: 'cliDemo', pid: 'proyDemo' };
