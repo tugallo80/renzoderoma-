@@ -21,6 +21,7 @@ const IMG = require("./imagen");
 const V = require("../agente/compartido/versiones.js");   // versiones del presupuesto (public/js/versiones.js)
 const VER = require("../proyectos/versiones");            // operaciones de versiones del servidor (con respaldo)
 const ORD = require("../proyectos/ordenar");              // ordenar el presupuesto (botón "Mover" de la app), reubicando licitaciones y cronograma
+const { subclienteDe, limpiarSubcliente } = require("../proyectos/subcliente");   // marca dentro del cliente (STRATIVA → PEPSI, CBN…)
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -297,6 +298,7 @@ const HERRAMIENTAS = [
             title: "Listar proyectos de un cliente",
             description: "Lista los proyectos de un cliente con su estado (cotizacion, planificacion, produccion, entregado, cerrado), mes, cantidad de ítems y total del presupuesto (sin impuestos ni descuento; los ítems apagados no suman; si hay versiones, el de la versión de trabajo: la aprobada o, si no hay, la activa), sus versiones (nombre, estado y total de cada una) y cuántas cotizaciones del agente tiene.",
             inputSchema: { type: "object", properties: { cid: P_CID, estado: { type: "string", enum: ["cotizacion", "planificacion", "produccion", "entregado", "cerrado"] }, texto: { type: "string" },
+                subcliente: { type: "string", description: "Opcional: solo los de ese subcliente (marca dentro del cliente, ej. PEPSI o CBN dentro de STRATIVA)." },
                 incluir_archivados: { type: "boolean", description: "Los proyectos archivados por el dueño (viejos) no se listan salvo con true." } }, required: ["cid"] },
             annotations: { readOnlyHint: true },
         },
@@ -311,18 +313,20 @@ const HERRAMIENTAS = [
                 const p = ps[k], pres = p.presupuesto || {};
                 const ag = p.agente || {};
                 return Object.assign({ pid: k, nombre: p.nombre || "(sin nombre)", espacio: ESP.espacioDe(p, cli), estado: typeof p.estado === "string" ? p.estado : "planificacion",
-                    mes: String(p.fecha_creacion || "").slice(0, 7) || undefined, tipo: p.tipo || undefined, archivado: p.archivado === true || undefined },
+                    mes: String(p.fecha_creacion || "").slice(0, 7) || undefined, subcliente: subclienteDe(p) || undefined, tipo: p.tipo || undefined, archivado: p.archivado === true || undefined },
                 totalItems(itemsDeTrabajo(pres)), { versiones: resumenVersiones(pres), cotizaciones_agente: Object.keys(ag.conversaciones_meta || {}).length || undefined });
-            }).filter((p) => (e.incluir_archivados === true || !p.archivado) && (!e.estado || p.estado === e.estado) && (!q || norm(p.nombre).includes(q)))
+            }).filter((p) => (e.incluir_archivados === true || !p.archivado) && (!e.estado || p.estado === e.estado) && (!q || norm(p.nombre).includes(q))
+                && (!e.subcliente || norm(p.subcliente) === norm(e.subcliente)))
                 .sort((a, b) => String(b.mes || "").localeCompare(String(a.mes || "")));
-            return { cliente: cli.nombre, espacio: ESP.espacioDe(cli), proyectos: res };
+            const subclientes = [...new Set(res.map((p) => p.subcliente).filter(Boolean))].sort();
+            return { cliente: cli.nombre, espacio: ESP.espacioDe(cli), subclientes: subclientes.length ? subclientes : undefined, proyectos: res };
         },
     },
     {
         def: {
             name: "crear_proyecto",
             title: "Crear proyecto",
-            description: "Crea un proyecto dentro de un cliente (como en proyectos-cliente.html), por defecto en estado \"cotizacion\". Si ya hay uno con el mismo nombre en ese cliente, no lo crea y devuelve el existente (forzar: true para crearlo igual, si el dueño lo confirma). El espacio sale del cliente; con espacio lo podés fijar para este proyecto (ej. un proyecto de la sociedad dentro del cliente STRATIVA). ESPACIO: si el pedido viene de Strativa, Leonardo o Sergio, o la marca es de la Sociedad Rubik × Strativa, va en el espacio \"sociedad\"; si no está claro, preguntá en una línea «¿Rubik o sociedad?» antes de crear.",
+            description: "Crea un proyecto dentro de un cliente (como en proyectos-cliente.html), por defecto en estado \"cotizacion\". Si ya hay uno con el mismo nombre en ese cliente, no lo crea y devuelve el existente (forzar: true para crearlo igual, si el dueño lo confirma). El espacio sale del cliente; con espacio lo podés fijar para este proyecto (ej. un proyecto de la sociedad dentro del cliente STRATIVA). ESPACIO: si el pedido viene de Strativa, Leonardo o Sergio, o la marca es de la Sociedad Rubik × Strativa, va en el espacio \"sociedad\"; si no está claro, preguntá en una línea «¿Rubik o sociedad?» antes de crear. SOCIEDAD: todo proyecto nuevo de la sociedad va en el cliente STRATIVA con subcliente = la marca (PEPSI, CBN…); NUNCA crees un cliente suelto en el espacio sociedad.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -331,6 +335,7 @@ const HERRAMIENTAS = [
                     mes: { type: "string", description: "Opcional: AAAA-MM del proyecto (por defecto, este mes)." },
                     agencia: { type: "boolean", description: "Formato de cotización de agencia (solo si el dueño lo pide)." },
                     espacio: { type: "string", enum: ESP.ESPACIOS, description: "Opcional: rubik o sociedad. Por defecto, el del cliente." },
+                    subcliente: { type: "string", maxLength: 60, description: "Opcional: la marca dentro del cliente (subcarpeta en la app), ej. PEPSI o CBN dentro de STRATIVA. Usá el mismo nombre que ya tengan otros proyectos (mirá subclientes en listar_proyectos)." },
                     forzar: { type: "boolean" },
                 },
                 required: ["cid", "nombre"],
@@ -351,8 +356,10 @@ const HERRAMIENTAS = [
             const fecha = e.mes ? `${e.mes}-01T00:00:00.000Z` : new Date(almacen.ahora()).toISOString();
             const datos = { nombre, espacio: ESP.espacioDe(e.espacio, cliP), estado: e.estado || "cotizacion", fecha_creacion: fecha, orden: Object.keys(ps).length };
             if (e.agencia) datos.tipo = "agencia";
+            const sub = limpiarSubcliente(e.subcliente, ps);
+            if (sub) datos.subcliente = sub;
             const pid = await al.agregar(`proyectos/${e.cid}`, datos);
-            return { creado: true, cid: e.cid, pid, nombre, espacio: datos.espacio, estado: datos.estado, siguiente: "abrir_cotizacion para empezar a cotizar en este proyecto" };
+            return { creado: true, cid: e.cid, pid, nombre, espacio: datos.espacio, estado: datos.estado, subcliente: sub || undefined, siguiente: "abrir_cotizacion para empezar a cotizar en este proyecto" };
         },
     },
     {

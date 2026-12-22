@@ -1762,6 +1762,29 @@ prueba('mover_proyecto_espacio: vista previa sin cambios, con confirmado pasa a 
     assert.match(H.definiciones().find((d) => d.name === 'crear_proyecto').description, /¿Rubik o sociedad\?/);
 });
 
+prueba('subcliente: crear_proyecto lo guarda (reusa la forma existente), listar_proyectos lo devuelve y filtra; estado_cuenta_cliente y rendicion_sociedad filtran', async () => {
+    const ent = crearEntorno();
+    const D = ent.almacen.datos;
+    const a = await ok(ent, 'crear_proyecto', { cid: 'cliDemo', nombre: 'Columpio', espacio: 'sociedad', subcliente: ' pepsi ', estado: 'entregado' });
+    assert.equal(a.subcliente, 'PEPSI'); assert.equal(D.proyectos.cliDemo[a.pid].subcliente, 'PEPSI');
+    D.proyectos.cliDemo[a.pid].subcliente = 'Pépsi';   // forma ya guardada: la reusa
+    const b = await ok(ent, 'crear_proyecto', { cid: 'cliDemo', nombre: 'Logística', espacio: 'sociedad', subcliente: 'PEPSI' });
+    assert.equal(b.subcliente, 'Pépsi');
+    const c = await ok(ent, 'crear_proyecto', { cid: 'cliDemo', nombre: 'La Cruz', espacio: 'sociedad', subcliente: 'CBN', estado: 'entregado' });
+    const l = await ok(ent, 'listar_proyectos', { cid: 'cliDemo' });
+    assert.deepEqual(l.subclientes, ['CBN', 'Pépsi']);
+    assert.equal(l.proyectos.find((x) => x.pid === 'proyDemo').subcliente, undefined);
+    assert.deepEqual((await ok(ent, 'listar_proyectos', { cid: 'cliDemo', subcliente: 'pepsi' })).proyectos.map((x) => x.pid).sort(), [a.pid, b.pid].sort());
+    const ec = await ok(ent, 'estado_cuenta_cliente', { cid: 'cliDemo', estados: ['todos'], subcliente: 'cbn', sin_pdf: true });
+    assert.deepEqual(ec.proyectos.map((x) => x.pid), [c.pid]); assert.equal(ec.proyectos[0].subcliente, 'CBN');
+    const rs = await ok(ent, 'rendicion_sociedad', { cid: 'cliDemo', subcliente: 'CBN', sin_pdf: true });
+    assert.deepEqual(rs.proyectos.map((x) => x.pid), [c.pid]); assert.equal(rs.proyectos[0].subcliente, 'CBN');
+    const todos = await ok(ent, 'rendicion_sociedad', { cid: 'cliDemo', sin_pdf: true });
+    assert.ok(todos.por_subcliente && todos.por_subcliente.CBN && todos.por_subcliente['Pépsi'].proyectos === 2);
+    assert.equal((await ok(ent, 'rendicion_proyecto', { cid: 'cliDemo', pid: c.pid })).subcliente, 'CBN');
+    assert.match(H.definiciones().find((d) => d.name === 'crear_proyecto').description, /NUNCA crees un cliente suelto/);
+});
+
 prueba('ver_cronograma / editar_cronograma / ver_orden_produccion / generar_pdf_orden_produccion / exportar_consolidado', async () => {
     const ent = crearEntorno();
     const P = { cid: 'cliDemo', pid: 'proyDemo' };
