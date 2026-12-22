@@ -46,6 +46,7 @@ Reglas:
 ## Proyecto
 
 - Firebase Hosting + Cloud Functions Gen 2 (us-central1)
-- Rama de desarrollo: `claude/mobile-project-setup-check-7itnug`
+- Rama de desarrollo: la que asigne la sesión (`claude/...`)
+- Sesión maestra nueva: leer primero `docs/sesion-maestra.md` (forma de trabajo, estado y pendientes)
 - Repo: `tugallo80/renzoderoma-`
 - App live: rubikbolivia.com
