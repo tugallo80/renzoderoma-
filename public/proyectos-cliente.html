@@ -505,27 +505,32 @@
             wrap.className = 'proj-items';
             wrap.style.cssText = 'grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:18px 12px;';
 
-            // Subclientes (ej. dentro de STRATIVA: PEPSI, CBN…): una subcarpeta por subcliente; los sin subcliente, sueltos.
-            const _subs = {};
-            globalProjectsArr.forEach(p => { const k = _subDe(p); if (k) (_subs[_subNorm(k)] = _subs[_subNorm(k)] || { nombre: k, n: 0 }).n++; });
-            if (activeSubcliente && !_subs[_subNorm(activeSubcliente)]) activeSubcliente = null;
-            if (activeSubcliente) {
-                globalProjectsArr = globalProjectsArr.filter(p => _subNorm(_subDe(p)) === _subNorm(activeSubcliente));
-                const atras = document.createElement('div');
-                atras.className = 'app-item';
-                atras.innerHTML = `<div class="icon-wrap"><i class="ph-bold ph-arrow-left" style="color:var(--gray);"></i></div><div class="app-name">← ${_esc(activeSubcliente)}</div>`;
-                atras.addEventListener('click', () => setSubcliente(null));
-                wrap.appendChild(atras);
-            } else if (Object.keys(_subs).length) {
-                Object.values(_subs).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')).forEach(sc => {
-                    const d = document.createElement('div');
-                    d.className = 'app-item';
-                    d.innerHTML = `<div class="icon-wrap" style="position:relative;"><i class="ph-fill ph-folder" style="color:var(--blue);"></i><div class="badge-status" style="color:var(--gray);font-size:10px;font-weight:800;">${sc.n}</div></div><div class="app-name">${_esc(sc.nombre)}</div>`;
-                    d.addEventListener('click', () => setSubcliente(sc.nombre));
-                    wrap.appendChild(d);
-                });
-                globalProjectsArr = globalProjectsArr.filter(p => !_subDe(p));
-            }
+            // Subclientes (ej. dentro de STRATIVA: PEPSI, CBN…): una subcarpeta por marca SOLO si tiene 2 o más proyectos
+            // (contando todos los del cliente, no solo los del filtro); el resto va a la carpeta VARIOS. Sin carpetas, nada cambia.
+            const _carpetas = _carpetasDe(_cachedProjectsData);
+            const _carpetaDe = (p) => { const k = _subNorm(_subDe(p)); return k && _carpetas[k] ? _carpetas[k] : _VARIOS; };
+            if (Object.keys(_carpetas).length) {
+                const _cuenta = {};
+                globalProjectsArr.forEach(p => { const c = _carpetaDe(p); _cuenta[c] = (_cuenta[c] || 0) + 1; });
+                if (activeSubcliente && !_cuenta[activeSubcliente]) activeSubcliente = null;
+                if (activeSubcliente) {
+                    globalProjectsArr = globalProjectsArr.filter(p => _carpetaDe(p) === activeSubcliente);
+                    const atras = document.createElement('div');
+                    atras.className = 'app-item';
+                    atras.innerHTML = `<div class="icon-wrap"><i class="ph-bold ph-arrow-left" style="color:var(--gray);"></i></div><div class="app-name">← ${_esc(activeSubcliente)}</div>`;
+                    atras.addEventListener('click', () => setSubcliente(null));
+                    wrap.appendChild(atras);
+                } else {
+                    Object.keys(_cuenta).sort((a, b) => (a === _VARIOS) - (b === _VARIOS) || a.localeCompare(b, 'es')).forEach(nombre => {
+                        const d = document.createElement('div');
+                        d.className = 'app-item';
+                        d.innerHTML = `<div class="icon-wrap" style="position:relative;"><i class="ph-fill ph-folder" style="color:${nombre === _VARIOS ? 'var(--gray)' : 'var(--blue)'};"></i><div class="badge-status" style="color:var(--gray);font-size:10px;font-weight:800;">${_cuenta[nombre]}</div></div><div class="app-name">${_esc(nombre)}</div>`;
+                        d.addEventListener('click', () => setSubcliente(nombre));
+                        wrap.appendChild(d);
+                    });
+                    globalProjectsArr = [];
+                }
+            } else activeSubcliente = null;
 
             globalProjectsArr.forEach(p => {
                 const pid = p.pid;
@@ -758,7 +763,7 @@
         currentEditPid = null; tempImgFile = null; existingImgUrl = null; document.getElementById('form-title').innerText = "Nuevo Proyecto";
         document.getElementById('inp-name').value = ''; document.getElementById('inp-status').value = 'planificacion';
         document.getElementById('inp-fecha').value = _CURRENT_MONTH;
-        document.getElementById('inp-sub').value = activeSubcliente || ''; _llenarListaSub();
+        document.getElementById('inp-sub').value = activeSubcliente && activeSubcliente !== _VARIOS ? activeSubcliente : ''; _llenarListaSub();
         _setAgenciaToggle(false);
         document.getElementById('agencia-toggle-wrap').style.display = 'flex';
         document.getElementById('preview-img').style.display = 'none'; document.getElementById('icon-cam').style.display = 'block'; document.getElementById('txt-cam').style.display = 'block';
@@ -929,6 +934,15 @@
 
     // ── Subclientes (subcarpetas por marca dentro de un cliente, ej. STRATIVA → PEPSI, CBN) ──
     let activeSubcliente = null;
+    const _VARIOS = 'VARIOS';
+    /** Marcas con 2 o más proyectos (sin archivados) → { CLAVE: nombre a mostrar }. Las demás van a VARIOS. */
+    function _carpetasDe(dataObj) {
+        const c = {};
+        Object.values(dataObj || {}).forEach(p => { if (!p || typeof p !== 'object' || _esArch(p)) return; const k = _subNorm(_subDe(p)); if (k) (c[k] = c[k] || { nombre: _subDe(p), n: 0 }).n++; });
+        const r = {};
+        Object.keys(c).forEach(k => { if (c[k].n >= 2 && k !== _VARIOS) r[k] = c[k].nombre; });
+        return r;
+    }
     function _subDe(p) { return p && typeof p.subcliente === 'string' ? p.subcliente.trim() : ''; }
     function _subNorm(t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase(); }
     function _esc(t) { return String(t || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
