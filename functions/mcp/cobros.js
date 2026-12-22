@@ -104,19 +104,21 @@ module.exports = function crear({ falla, acotar }) {
             def: {
                 name: "estado_cuenta_cliente",
                 title: "Estado de cuenta de un cliente",
-                description: "SOLO LECTURA. Estado de cuenta de un cliente con la MISMA fórmula de Tesorería → Cobros (ver_cobros_proyecto): recorre TODOS sus proyectos (espacio Rubik y sociedad, sin saltarse ninguno) y por cada uno da la venta (monto de cierre, o presupuesto de la versión de trabajo con descuento e impuestos, + extras aprobados), lo cobrado, el saldo y cada cobro (fecha, monto, medio, nota); el total y un PDF con enlace de descarga. estados: por defecto [\"entregado\"] (podés pedir cerrado, produccion, planificacion… o \"todos\"). desde/hasta (AAAA-MM-DD) filtran los cobros; solo_con_saldo: solo los que deben. Usá ESTO en vez de armar el estado de cuenta a mano.",
+                description: "SOLO LECTURA. Estado de cuenta de un cliente con la MISMA fórmula de Tesorería → Cobros (ver_cobros_proyecto): recorre TODOS sus proyectos (espacio Rubik y sociedad, sin saltarse ninguno) y por cada uno da la venta (monto de cierre, o presupuesto de la versión de trabajo con descuento e impuestos, + extras aprobados), lo cobrado, el saldo y cada cobro (fecha, monto, medio, nota); el total y un PDF con enlace de descarga. estados: por defecto [\"entregado\"] (podés pedir cerrado, produccion, planificacion… o \"todos\"). desde/hasta (AAAA-MM-DD) filtran los cobros; solo_con_saldo: solo los que deben; subcliente: solo los de esa marca dentro del cliente (ej. PEPSI dentro de STRATIVA). Usá ESTO en vez de armar el estado de cuenta a mano.",
                 inputSchema: { type: "object", properties: {
                     cid: { type: "string", description: "Id del cliente (o pasá cliente)." },
                     cliente: { type: "string", maxLength: 120, description: "Nombre (o parte) del cliente, si no tenés cid." },
                     estados: { type: "array", items: { type: "string" }, description: "Estados del proyecto: entregado (por defecto), cerrado, produccion, planificacion, cotizacion… o [\"todos\"]." },
                     desde: { type: "string" }, hasta: { type: "string" },
                     espacio: { type: "string", enum: ["rubik", "sociedad"] },
+                    subcliente: { type: "string", description: "Opcional: solo los proyectos de ese subcliente (marca), ej. PEPSI." },
                     solo_con_saldo: { type: "boolean" }, sin_pdf: { type: "boolean" },
                 } },
                 annotations: { readOnlyHint: true },
             },
             async correr(almacen, uid, e) {
                 const ESP = require("../sociedad/espacio");
+                const SUB = require("../proyectos/subcliente");
                 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
                 if (e.desde && !FECHA.test(e.desde)) falla("desde: AAAA-MM-DD");
                 if (e.hasta && !FECHA.test(e.hasta)) falla("hasta: AAAA-MM-DD");
@@ -146,6 +148,7 @@ module.exports = function crear({ falla, acotar }) {
                     if (!todos && !estados.includes(estado)) continue;
                     const espacio = ESP.espacioDe(p, cli);
                     if (e.espacio && espacio !== e.espacio) continue;
+                    if (!SUB.esDelSubcliente(p, e.subcliente)) continue;
                     const v = F.venta(p);
                     const pags = filas(p.pagos);
                     const cobrado = r2(pags.reduce((s, [, x]) => s + num(x.monto), 0));
@@ -157,18 +160,18 @@ module.exports = function crear({ falla, acotar }) {
                         cobros.push({ fecha: String(x.fecha || "").slice(0, 10) || null, proyecto: p.nombre, pid, monto: r2(x.monto),
                             medio: x.medio || (x.cobro_id ? medios[x.cobro_id] : null) || null, nota: x.nota || null, factura: x.factura || null });
                     }
-                    proyectos.push({ pid, proyecto: p.nombre, estado, espacio, archivado: p.archivado === true || undefined, venta: v.final,
+                    proyectos.push({ pid, proyecto: p.nombre, subcliente: SUB.subclienteDe(p) || undefined, estado, espacio, archivado: p.archivado === true || undefined, venta: v.final,
                         de_donde: v.monto_cierre ? "monto de cierre" : `presupuesto ${v.impuestos > 0 ? "con" : "sin"} impuestos`, extras: v.extras_cliente || undefined,
                         cobrado, saldo });
                 }
                 proyectos.sort((a, b) => b.saldo - a.saldo || a.proyecto.localeCompare(b.proyecto, "es"));
                 cobros.sort((a, b) => String(a.fecha || "").localeCompare(String(b.fecha || "")));
                 const tot = (k) => r2(proyectos.reduce((s, x) => s + (Number(x[k]) || 0), 0));
-                const salida = { cliente: cli.nombre || cid, cid, estados: todos ? "todos" : estados,
+                const salida = { cliente: cli.nombre || cid, cid, subcliente: e.subcliente ? String(e.subcliente).toUpperCase() : undefined, estados: todos ? "todos" : estados,
                     totales: { proyectos: proyectos.length, venta: tot("venta"), cobrado: tot("cobrado"), saldo: tot("saldo") },
-                    proyectos, cobros, filtros: e.desde || e.hasta || e.espacio || e.solo_con_saldo ? { desde: e.desde, hasta: e.hasta, espacio: e.espacio, solo_con_saldo: e.solo_con_saldo } : undefined,
+                    proyectos, cobros, filtros: e.desde || e.hasta || e.espacio || e.solo_con_saldo || e.subcliente ? { desde: e.desde, hasta: e.hasta, espacio: e.espacio, subcliente: e.subcliente, solo_con_saldo: e.solo_con_saldo } : undefined,
                     nota: "Misma fórmula que Tesorería → Cobros: venta = monto de cierre o presupuesto (versión de trabajo) con descuento e impuestos + extras aprobados; cobrado = pagos del proyecto." };
-                if (!proyectos.length) salida.aviso = `No hay proyectos de ${cli.nombre || cid} en estado ${todos ? "alguno" : estados.join(", ")}${e.solo_con_saldo ? " con saldo" : ""}.`;
+                if (!proyectos.length) salida.aviso = `No hay proyectos de ${cli.nombre || cid}${e.subcliente ? ` (${e.subcliente})` : ""} en estado ${todos ? "alguno" : estados.join(", ")}${e.solo_con_saldo ? " con saldo" : ""}.`;
                 if (e.sin_pdf === true || !proyectos.length) return salida;
                 // PDF
                 const crypto = require("crypto");
@@ -178,12 +181,12 @@ module.exports = function crear({ falla, acotar }) {
                 const hoy = new Date(almacen.ahora() - 4 * 3600 * 1000).toISOString().slice(0, 10);
                 doc.setFontSize(16); doc.setFont(undefined, "bold"); doc.text("ESTADO DE CUENTA", 14, 18);
                 doc.setFontSize(10); doc.setFont(undefined, "normal");
-                doc.text(`Cliente: ${String(salida.cliente).toUpperCase()}`, 14, 26);
+                doc.text(`Cliente: ${String(salida.cliente).toUpperCase()}${salida.subcliente ? ` · ${salida.subcliente}` : ""}`, 14, 26);
                 doc.text(`Proyectos: ${todos ? "todos" : estados.join(", ")}${e.solo_con_saldo ? " · solo con saldo" : ""}`, 14, 31);
                 doc.text(`Fecha: ${hoy.split("-").reverse().join("/")}`, doc.internal.pageSize.getWidth() - 14, 26, { align: "right" });
                 doc.autoTable({ startY: 37, head: [["Proyecto", "Estado", "Venta (Bs)", "Cobrado (Bs)", "Saldo (Bs)"]], styles: { fontSize: 8.5 },
                     columnStyles: { 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" } },
-                    body: proyectos.map((x) => [x.proyecto + (x.de_donde === "monto de cierre" ? " *" : ""), x.estado, fBs(x.venta), fBs(x.cobrado), fBs(x.saldo)])
+                    body: proyectos.map((x) => [(x.subcliente && !salida.subcliente ? `[${x.subcliente}] ` : "") + x.proyecto + (x.de_donde === "monto de cierre" ? " *" : ""), x.estado, fBs(x.venta), fBs(x.cobrado), fBs(x.saldo)])
                         .concat([[{ content: "TOTAL", styles: { fontStyle: "bold" } }, "", fBs(salida.totales.venta), fBs(salida.totales.cobrado), { content: fBs(salida.totales.saldo), styles: { fontStyle: "bold" } }]]) });
                 if (proyectos.some((x) => x.de_donde === "monto de cierre")) { doc.setFontSize(7.5); doc.text("* Monto de cierre negociado.", 14, doc.lastAutoTable.finalY + 5); }
                 if (cobros.length) {
@@ -192,7 +195,7 @@ module.exports = function crear({ falla, acotar }) {
                         body: cobros.map((c) => [c.fecha || "", c.proyecto, c.nota || "", c.medio || "", fBs(c.monto)]) });
                 }
                 const buf = Buffer.from(doc.output("arraybuffer"));
-                const slug = String(salida.cliente).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 50) || "cliente";
+                const slug = String(salida.cliente + (salida.subcliente ? ` ${salida.subcliente}` : "")).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 50) || "cliente";
                 const nombre = `estado_cuenta_${slug}_${hoy}.pdf`;
                 try {
                     const url = await almacen.subirArchivo(`documentos/clientes/${cid}/${nombre}`, buf, "application/pdf", { token: crypto.randomUUID() });

@@ -30,8 +30,8 @@ async function rendicion(al, cid, pid) {
     const f = await F.calcular(al, cid, pid);
     const base = `proyectos/${cid}/${pid}`;
     const leer = (r) => al.leer(r).catch(() => null);
-    const [pres, hist, lics, pagos, cajas, sups, cliente] = await Promise.all([leer(`${base}/presupuesto`), leer(`${base}/historial_compras`), leer(`${base}/licitaciones`),
-        leer(`${base}/pagos`), leer("caja_chica"), leer("supervisores"), leer(`clientes/${cid}/nombre`)]);
+    const [pres, hist, lics, pagos, cajas, sups, cliente, subcliente] = await Promise.all([leer(`${base}/presupuesto`), leer(`${base}/historial_compras`), leer(`${base}/licitaciones`),
+        leer(`${base}/pagos`), leer("caja_chica"), leer("supervisores"), leer(`clientes/${cid}/nombre`), leer(`${base}/subcliente`)]);
     const nombreN = norm(f.proyecto.nombre);
 
     // ---- presupuesto de la versión de trabajo: venta y costo presupuestado (pu sin la utilidad de cada ítem)
@@ -99,7 +99,7 @@ async function rendicion(al, cid, pid) {
     const costoReal = f.gasto.esperado;
     const sumaG = (t) => r2(gastos.filter((g) => g.tipo === t).reduce((s, g) => s + g.monto, 0));
     return {
-        proyecto: f.proyecto.nombre, cliente: cliente || cid, espacio: f.proyecto.espacio, cid, pid, version: f.venta.version || undefined,
+        proyecto: f.proyecto.nombre, cliente: cliente || cid, subcliente: typeof subcliente === "string" && subcliente.trim() ? subcliente.trim() : undefined, espacio: f.proyecto.espacio, cid, pid, version: f.venta.version || undefined,
         presupuesto: { venta, presupuesto_sin_extras: f.venta.presupuesto, monto_cierre: f.venta.monto_cierre || undefined, extras: f.venta.extras_cliente || undefined,
             costo_presupuestado: r2(costoPres), margen_presupuestado: r2(venta - costoPres) },
         real: {
@@ -163,7 +163,7 @@ function pdfInforme(R, fecha) {
     doc.setFontSize(16); doc.setFont(undefined, "bold"); doc.text("INFORME FINAL DEL PROYECTO", 14, 18);
     if (R.etiqueta) { doc.setFontSize(9); doc.setTextColor(120, 60, 160); doc.text(R.etiqueta.toUpperCase(), ancho - 14, 18, { align: "right" }); doc.setTextColor(0, 0, 0); }
     doc.setFontSize(10); doc.setFont(undefined, "normal");
-    doc.text(`Proyecto: ${R.proyecto}`, 14, 26); doc.text(`Cliente: ${R.cliente}`, 14, 31);
+    doc.text(`Proyecto: ${R.proyecto}`, 14, 26); doc.text(`Cliente: ${R.cliente}${R.subcliente ? ` · ${R.subcliente}` : ""}`, 14, 31);
     doc.text(`Espacio: ${R.espacio === "sociedad" ? "Sociedad Rubik × Strativa" : "Rubik"}${R.version ? ` · Versión: ${R.version.nombre}` : ""}`, 14, 36);
     doc.text(`Fecha: ${fecha}`, ancho - 14, 26, { align: "right" });
     const P = R.presupuesto, Re = R.real, C = R.cobros;
@@ -250,9 +250,10 @@ module.exports = function crear({ falla, acotar }) {
             def: {
                 name: "rendicion_sociedad",
                 title: "Rendición de la Sociedad Rubik × Strativa",
-                description: "SOLO LECTURA. Rendición de cuentas de los proyectos de la SOCIEDAD Rubik × Strativa (espacio sociedad), por proyecto y consolidada, con las reglas de Renzo: venta de Tesorería (monto de cierre o versión de trabajo + extras); los impuestos (IVA 13% + IT 3%) son enteros de Rubik y el crédito fiscal no se cuenta; utilidad = venta sin impuestos − costos; Strativa 50% y Rubik 50%; le corresponde a Rubik impuestos + costos que pagó + su parte, y a Strativa su parte (+ costos que haya pagado); cobrado, saldo por cobrar y lo que hay que transferir a Strativa según lo cobrado. Con el detalle de costos (compras con proveedor, nro y comprobante; contratistas con contrato, extras, pagado y saldo; caja chica y supervisores) y un PDF con enlace de descarga. Filtros: cid o cliente, pid o proyectos [{cid, pid}], desde/hasta (fecha del proyecto, AAAA-MM-DD).",
+                description: "SOLO LECTURA. Rendición de cuentas de los proyectos de la SOCIEDAD Rubik × Strativa (espacio sociedad), por proyecto y consolidada, con las reglas de Renzo: venta de Tesorería (monto de cierre o versión de trabajo + extras); los impuestos (IVA 13% + IT 3%) son enteros de Rubik y el crédito fiscal no se cuenta; utilidad = venta sin impuestos − costos; Strativa 50% y Rubik 50%; le corresponde a Rubik impuestos + costos que pagó + su parte, y a Strativa su parte (+ costos que haya pagado); cobrado, saldo por cobrar y lo que hay que transferir a Strativa según lo cobrado. Con el detalle de costos (compras con proveedor, nro y comprobante; contratistas con contrato, extras, pagado y saldo; caja chica y supervisores) y un PDF con enlace de descarga. Filtros: cid o cliente, subcliente (marca dentro del cliente, ej. PEPSI o CBN en STRATIVA), pid o proyectos [{cid, pid}], desde/hasta (fecha del proyecto, AAAA-MM-DD). Cada proyecto trae su subcliente y el total sale también por subcliente.",
                 inputSchema: { type: "object", properties: {
                     cid: { type: "string" }, cliente: { type: "string", maxLength: 120 }, pid: { type: "string" },
+                    subcliente: { type: "string", description: "Opcional: solo los proyectos de ese subcliente (marca), ej. PEPSI." },
                     proyectos: { type: "array", maxItems: 60, items: { type: "object", properties: { cid: { type: "string" }, pid: { type: "string" } }, required: ["cid", "pid"] } },
                     desde: { type: "string" }, hasta: { type: "string" }, sin_pdf: { type: "boolean" },
                 } },
@@ -260,6 +261,7 @@ module.exports = function crear({ falla, acotar }) {
             },
             async correr(almacen, uid, e) {
                 const ESP = require("../sociedad/espacio");
+                const SUB = require("../proyectos/subcliente");
                 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
                 if (e.desde && !FECHA.test(e.desde)) falla("desde: AAAA-MM-DD");
                 if (e.hasta && !FECHA.test(e.hasta)) falla("hasta: AAAA-MM-DD");
@@ -282,18 +284,20 @@ module.exports = function crear({ falla, acotar }) {
                         filas(ps).forEach(([pid, p]) => {
                             if (typeof p.nombre !== "string" || p.archivado === true) return;
                             if (ESP.espacioDe(p, clientes[cid]) !== "sociedad") return;
+                            if (!SUB.esDelSubcliente(p, e.subcliente)) return;
                             const f = String(p.fecha_creacion || "").slice(0, 10);
                             if ((e.desde && f < e.desde) || (e.hasta && f > e.hasta)) return;
                             elegidos.push({ cid, pid });
                         });
                     });
                 }
-                if (!elegidos.length) falla("No hay proyectos de la sociedad con esos filtros.");
+                if (!elegidos.length) falla(`No hay proyectos de la sociedad con esos filtros${e.subcliente ? ` (subcliente ${e.subcliente})` : ""}.`);
                 if (elegidos.length > 60) falla(`Son ${elegidos.length} proyectos: filtrá por cliente o fechas (máximo 60).`);
                 const proyectos = [], errores = [];
                 for (const x of elegidos) {
                     try {
                         const R = await rendicion(al, x.cid, x.pid);
+                        if (e.subcliente && !SUB.esDelSubcliente({ subcliente: R.subcliente }, e.subcliente)) { errores.push({ cid: x.cid, pid: x.pid, proyecto: R.proyecto, motivo: `no es del subcliente ${e.subcliente}` }); continue; }
                         if (!R.sociedad) { errores.push({ cid: x.cid, pid: x.pid, proyecto: R.proyecto, motivo: "no es de la sociedad (espacio rubik): no entra" }); continue; }
                         proyectos.push(R);
                     } catch (err) { errores.push({ cid: x.cid, pid: x.pid, motivo: String(err && err.message || err).slice(0, 150) }); }
@@ -304,8 +308,13 @@ module.exports = function crear({ falla, acotar }) {
                     costos: suma((R) => R.sociedad.costos), utilidad: suma((R) => R.sociedad.utilidad), strativa: suma((R) => R.sociedad.reparto.strativa), rubik: suma((R) => R.sociedad.reparto.rubik),
                     corresponde_rubik: suma((R) => R.sociedad.corresponde.rubik), corresponde_strativa: suma((R) => R.sociedad.corresponde.strativa),
                     cobrado: suma((R) => R.sociedad.cobrado), saldo_por_cobrar: suma((R) => R.sociedad.saldo_por_cobrar), a_transferir_strativa: suma((R) => R.sociedad.a_transferir_strativa) };
-                const salida = { etiqueta: ETIQUETA_SOCIEDAD, reparto: REPARTO_SOCIEDAD, total,
-                    proyectos: proyectos.map((R) => ({ proyecto: R.proyecto, cliente: R.cliente, cid: R.cid, pid: R.pid, ...R.sociedad, nota: undefined,
+                const porSub = {};
+                proyectos.forEach((R) => { const k = R.subcliente || "(sin subcliente)"; const t = porSub[k] = porSub[k] || { proyectos: 0, venta: 0, utilidad: 0, corresponde_strativa: 0, cobrado: 0, a_transferir_strativa: 0 };
+                    t.proyectos++; t.venta = r2(t.venta + R.sociedad.venta); t.utilidad = r2(t.utilidad + R.sociedad.utilidad); t.corresponde_strativa = r2(t.corresponde_strativa + R.sociedad.corresponde.strativa);
+                    t.cobrado = r2(t.cobrado + R.sociedad.cobrado); t.a_transferir_strativa = r2(t.a_transferir_strativa + R.sociedad.a_transferir_strativa); });
+                const salida = { etiqueta: ETIQUETA_SOCIEDAD, reparto: REPARTO_SOCIEDAD, subcliente: e.subcliente ? String(e.subcliente).toUpperCase() : undefined, total,
+                    por_subcliente: Object.keys(porSub).length > 1 || (Object.keys(porSub)[0] && Object.keys(porSub)[0] !== "(sin subcliente)") ? porSub : undefined,
+                    proyectos: proyectos.map((R) => ({ proyecto: R.proyecto, cliente: R.cliente, subcliente: R.subcliente, cid: R.cid, pid: R.pid, ...R.sociedad, nota: undefined,
                         costos_detalle: { compras: R.gastos.filter((g) => g.tipo === "compra").map((g) => ({ fecha: g.fecha, proveedor: g.proveedor, documento: g.documento, nro: g.nro, monto: g.monto, comprobante: g.comprobante ? "sí" : "no", pagado_por: g.pagado_por || undefined })),
                             otros_gastos: R.gastos.filter((g) => g.tipo !== "compra").map((g) => ({ tipo: g.tipo, fecha: g.fecha, detalle: g.detalle, quien: g.quien || g.proveedor, monto: g.monto, comprobante: g.comprobante ? "sí" : "no" })),
                             contratistas: R.mano_obra.map((m) => ({ trabajador: m.trabajador, contrato: m.contrato, extras: m.extras, pagado: m.pagado, saldo: m.saldo })) },
@@ -319,7 +328,7 @@ module.exports = function crear({ falla, acotar }) {
                 const hoy = new Date(almacen.ahora() - 4 * 3600 * 1000).toISOString().slice(0, 10);
                 doc.setFontSize(15); doc.setFont(undefined, "bold"); doc.text("RENDICIÓN DE CUENTAS", 14, 18);
                 doc.setFontSize(10); doc.setTextColor(120, 60, 160); doc.text(ETIQUETA_SOCIEDAD.toUpperCase(), 14, 24); doc.setTextColor(0, 0, 0); doc.setFont(undefined, "normal");
-                doc.text(`Fecha: ${hoy.split("-").reverse().join("/")} · ${proyectos.length} proyecto(s)`, W - 14, 18, { align: "right" });
+                doc.text(`Fecha: ${hoy.split("-").reverse().join("/")} · ${proyectos.length} proyecto(s)${salida.subcliente ? ` · ${salida.subcliente}` : ""}`, W - 14, 18, { align: "right" });
                 const filaRep = (t) => [["Venta (con impuestos)", fBs(t.venta)], ["Impuestos IVA+IT (Rubik)", fBs(t.impuestos)], ["Venta sin impuestos", fBs(t.venta_sin_impuestos)],
                     ["Costos", fBs(t.costos)], ["UTILIDAD", fBs(t.utilidad)], [`Strativa ${REPARTO_SOCIEDAD.strativa * 100}%`, fBs(t.strativa)], [`Rubik ${REPARTO_SOCIEDAD.rubik * 100}%`, fBs(t.rubik)],
                     ["LE CORRESPONDE A RUBIK", fBs(t.corresponde_rubik)], ["LE CORRESPONDE A STRATIVA", fBs(t.corresponde_strativa)],
@@ -327,11 +336,11 @@ module.exports = function crear({ falla, acotar }) {
                 doc.autoTable({ startY: 30, head: [["CONSOLIDADO", "Bs"]], theme: "grid", styles: { fontSize: 9 }, columnStyles: { 1: { halign: "right" } }, body: filaRep(total) });
                 doc.autoTable({ startY: doc.lastAutoTable.finalY + 6, head: [["Proyecto", "Venta", "Imp.", "Costos", "Utilidad", "Strativa", "Rubik", "Cobrado", "A transferir"]], styles: { fontSize: 7.5 },
                     columnStyles: { 1: { halign: "right" }, 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" }, 5: { halign: "right" }, 6: { halign: "right" }, 7: { halign: "right" }, 8: { halign: "right" } },
-                    body: salida.proyectos.map((x) => [x.proyecto, fBs(x.venta), fBs(x.impuestos), fBs(x.costos), fBs(x.utilidad), fBs(x.corresponde.strativa), fBs(x.corresponde.rubik), fBs(x.cobrado), fBs(x.a_transferir_strativa)]) });
+                    body: salida.proyectos.map((x) => [(x.subcliente && !salida.subcliente ? `[${x.subcliente}] ` : "") + x.proyecto, fBs(x.venta), fBs(x.impuestos), fBs(x.costos), fBs(x.utilidad), fBs(x.corresponde.strativa), fBs(x.corresponde.rubik), fBs(x.cobrado), fBs(x.a_transferir_strativa)]) });
                 for (const x of salida.proyectos) {
                     doc.addPage();
                     doc.setFontSize(12); doc.setFont(undefined, "bold"); doc.text(`${x.proyecto}`, 14, 18); doc.setFont(undefined, "normal");
-                    doc.setFontSize(9); doc.text(`Cliente: ${x.cliente} · ${ETIQUETA_SOCIEDAD}`, 14, 24);
+                    doc.setFontSize(9); doc.text(`Cliente: ${x.cliente}${x.subcliente ? ` · ${x.subcliente}` : ""} · ${ETIQUETA_SOCIEDAD}`, 14, 24);
                     doc.autoTable({ startY: 28, head: [["Reparto", "Bs"]], theme: "grid", styles: { fontSize: 8.5 }, columnStyles: { 1: { halign: "right" } },
                         body: filaRep({ venta: x.venta, impuestos: x.impuestos, venta_sin_impuestos: x.venta_sin_impuestos, costos: x.costos, utilidad: x.utilidad, strativa: x.reparto.strativa, rubik: x.reparto.rubik,
                             corresponde_rubik: x.corresponde.rubik, corresponde_strativa: x.corresponde.strativa, cobrado: x.cobrado, saldo_por_cobrar: x.saldo_por_cobrar, a_transferir_strativa: x.a_transferir_strativa }) });
@@ -346,7 +355,7 @@ module.exports = function crear({ falla, acotar }) {
                 }
                 doc.setFontSize(7.5); doc.text(doc.splitTextToSize(salida.nota, W - 28), 14, doc.internal.pageSize.getHeight() - 22);
                 const buf = Buffer.from(doc.output("arraybuffer"));
-                const nombre = `rendicion_sociedad_${hoy}.pdf`;
+                const nombre = `rendicion_sociedad_${salida.subcliente ? `${salida.subcliente.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "_")}_` : ""}${hoy}.pdf`;
                 try {
                     const url = await almacen.subirArchivo(`documentos/sociedad/rendiciones/${nombre}`, buf, "application/pdf", { token: crypto.randomUUID() });
                     salida.pdf = { nombre, url, paginas: doc.getNumberOfPages(), bytes: buf.length };
