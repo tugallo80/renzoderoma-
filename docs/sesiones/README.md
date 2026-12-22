@@ -1,6 +1,6 @@
 # Sesiones de trabajo — índice y orden para retomar
 
-Última actualización: 10 nov 2026 (Sesión 2, pasos 2.1–2.3). Plan general y visión: `docs/plan-sesiones.md`.
+**Sesión maestra nueva: empezar por `docs/sesion-maestra.md`.** Última actualización: 10 nov 2026 (Sesión 2, pasos 2.1–2.3). Plan general y visión: `docs/plan-sesiones.md`.
 Cada sesión o subsesión tiene su ficha en esta carpeta.
 
 ---
