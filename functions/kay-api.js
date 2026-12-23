@@ -462,6 +462,13 @@ async function bandeja(accion, params) {
     }
 }
 
+async function marcarBandeja(ref, uso) {
+    const admin = require("firebase-admin");
+    const { crearAlmacen } = require("./agente/almacen");
+    const B = require("./recuperar/bandeja");
+    return B.marcarPorRef(crearAlmacen(admin, B.RUTAS, []), ref, JSON.parse(JSON.stringify(uso)));
+}
+
 async function avisos(accion, params) {
     const A = require("./avisos");
     const admin = require("firebase-admin");
@@ -847,7 +854,12 @@ exports.kayApi = onRequest({
     if (!def) return res.status(400).json({ ok: false, error: `Acción desconocida: ${accion}` });
 
     try {
-        const resultado = await def.ejecutar(params && typeof params === "object" ? params : {});
+        const p = params && typeof params === "object" ? Object.assign({}, params) : {};
+        // bandeja_ref: Kay pegó una foto de la bandeja por su cuenta (compra, rendición, cobro…) → queda usada en la bandeja
+        const bandejaRef = !def.soloLectura && accion !== "bandeja_guardar" && typeof p.bandeja_ref === "string" ? p.bandeja_ref : null;
+        delete p.bandeja_ref;
+        const resultado = await def.ejecutar(p);
+        if (bandejaRef && resultado && !resultado.error) await marcarBandeja(bandejaRef, { via: accion, id: resultado.id || null });
         console.log(`[kayApi] ${accion} ok`);
         return res.status(200).json({ ok: true, accion, resultado });
     } catch (e) {

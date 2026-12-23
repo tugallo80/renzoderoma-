@@ -47,6 +47,13 @@ function pegableSola(a) {
     return fuertes.length === 1 && c[0] === fuertes[0] ? fuertes[0] : null;
 }
 
+/** Ya está: un movimiento con el mismo nro (transacción o factura) y monto que YA tiene foto (la pegó Kay por otro camino). */
+function yaEstaba(a) {
+    const c = (a.candidatos || []).filter((x) => x.tiene_foto && x.motivos.includes("mismo monto")
+        && (x.motivos.includes("mismo nro de transacción") || x.motivos.includes("misma factura")));
+    return c.length === 1 ? c[0] : null;
+}
+
 const resumenCand = (c) => ({ destino: c.destino, confianza: c.confianza, coincide_en: c.motivos, monto: c.monto, fecha: c.fecha, quien: c.quien, proyecto: c.proyecto, ya_tiene_foto: c.tiene_foto });
 
 /**
@@ -125,6 +132,8 @@ async function barrer(almacen, quien, deps, op = {}) {
             try { await api(almacen, { accion: "aplicar", lote: LOTE, sha: a.sha, destino: sola.destino }, quien, deps); pegados.push({ sha: a.sha, monto: a.lectura.monto, en: resumenCand(sola) }); continue; }
             catch (err) { /* queda pendiente */ }
         }
+        const ya = yaEstaba(a);
+        if (ya) { await marcarUsado(almacen, a.sha, { destino: ya.destino, via: "ya_tenia_foto" }); continue; }
         const creado = Number((await almacen.leer(`recuperar/${LOTE}/archivos/${a.sha}/creado`)) || 0);
         if (ahora - creado < DIA) continue;
         const l = a.lectura;
@@ -147,4 +156,13 @@ async function barrer(almacen, quien, deps, op = {}) {
 
 const RUTAS = Rec.RUTAS.concat([/^avisos_kay\/[^/]+$/]);
 
-module.exports = { LOTE, guardar, resolver, marcarUsado, barrer, pegableSola, claveRef, RUTAS, ErrorBandeja };
+/** Kay pegó la foto por su cuenta (registrar_compra, rendición…): la marca usada por el id del mensaje. Nunca tira. */
+async function marcarPorRef(almacen, ref, uso) {
+    try {
+        const x = await almacen.leer(`recuperar/${LOTE}/refs/${claveRef(ref)}`);
+        if (x && x.sha && !(await almacen.leer(`recuperar/${LOTE}/archivos/${x.sha}/aplicado`))) await marcarUsado(almacen, x.sha, uso);
+        return !!(x && x.sha);
+    } catch (err) { return false; }
+}
+
+module.exports = { LOTE, guardar, resolver, marcarUsado, marcarPorRef, barrer, pegableSola, yaEstaba, claveRef, RUTAS, ErrorBandeja };

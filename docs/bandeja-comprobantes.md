@@ -21,7 +21,10 @@ copiar ~1 MB de texto en una llamada: Kay registraba el pago (monto, nro de tran
    Nunca se registra una compra o un pago nuevo de forma automática.
 5. **Barrido y aviso**: cada vez que Kay pide `avisos_pendientes` (~30 min) se barre la bandeja (como mucho cada 3 h).
    Lo que lleva más de 24 h sin movimiento genera un aviso `comprobantes_sin_movimiento` (una vez por archivo).
-6. `recuperar_comprobantes` → `aplicar_seguros` ahora **solo pega** fotos seguras en movimientos sin foto; registrar algo
+6. **Fotos que Kay pega por su cuenta** (registrar_compra, rendición, cobro…): Kay manda `bandeja_ref` (id del mensaje) en
+   esa acción de kayApi y la foto queda usada. Si no, el barrido la marca `ya_tenia_foto` cuando el movimiento exacto (nro +
+   monto) ya tiene foto.
+7. `recuperar_comprobantes` → `aplicar_seguros` ahora **solo pega** fotos seguras en movimientos sin foto; registrar algo
    nuevo es siempre una decisión del dueño (`decidir`, uno por uno).
 
 ## Código

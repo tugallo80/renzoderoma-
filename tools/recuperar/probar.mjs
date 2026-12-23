@@ -303,6 +303,20 @@ prueba('bandeja de WhatsApp: guarda por ref, pega sola solo con nro + monto, bar
     await B.marcarUsado(alm, b.sha, { via: 'modificar_licitacion', id: 'pgX' });
     assert.equal((await B.resolver(alm, 'wamid.B')).aplicado.via, 'modificar_licitacion');
     assert.equal((await B.barrer(alm, DUENO, deps, { forzar: true })).pendientes, 0, 'usado: ya no es pendiente');
+    // Kay la pegó por su cuenta: por ref, o el barrido ve que el movimiento exacto ya tiene foto
+    const d = await B.guardar(alm, { ref: 'wamid.D', foto: foto('d'), archivo: arch }, DUENO, deps);
+    assert.ok(d.pegado_en, 'depósito de rendición por nro');
+    alm.datos.compras.c10 = { fecha: '2026-12-20', total: 33, proveedor_nombre: 'Kay Demo', nota: 'QR trans. 999000111', estado: 'registrada', mes: '2026-12', comprobante: { url: 'https://x' } };
+    LECT['foto-h'] = { tipo: 'qr', monto: 33, fecha: '2026-12-20', nro_transaccion: '999000111' };
+    const h = await B.guardar(alm, { ref: 'wamid.H', foto: foto('h'), archivo: arch }, DUENO, deps);
+    assert.equal(h.pegado_en, undefined);
+    await B.barrer(alm, DUENO, deps, { forzar: true });
+    assert.equal((await B.resolver(alm, h.sha)).aplicado.via, 'ya_tenia_foto');
+    LECT['foto-i'] = { tipo: 'factura', monto: 1, fecha: '2026-12-20' };
+    const i = await B.guardar(alm, { ref: 'wamid.I', foto: foto('i'), archivo: arch }, DUENO, deps);
+    assert.equal(await B.marcarPorRef(alm, 'wamid.I', { via: 'registrar_compra', id: 'cX' }), true);
+    assert.equal((await B.resolver(alm, i.sha)).aplicado.via, 'registrar_compra');
+    assert.equal(await B.marcarPorRef(alm, 'wamid.NADA', {}), false);
 });
 
 let fallas = 0;

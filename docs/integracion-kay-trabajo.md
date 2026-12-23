@@ -47,7 +47,7 @@ funcionamiento y sin clasificar. Detalle en `docs/sesiones/07-compras.md`.
 2026-12-23: **Bandeja de comprobantes** (`docs/bandeja-comprobantes.md`): `bandeja_guardar { ref, foto, archivo }` (el código de Kay
 sube cada foto/PDF del dueño apenas llega), `bandeja_barrer { forzar? }` (también corre solo dentro de `avisos_pendientes`), aviso
 `comprobantes_sin_movimiento`. En `usar_conector`, las herramientas con foto aceptan `comprobante_ref` (id del mensaje) y un
-`registrar_pago` sin comprobante se rechaza salvo `sin_comprobante: true`. `adjuntar_comprobante` pasa a `ESCRITURA_KAY`.
+`registrar_pago` sin comprobante se rechaza salvo `sin_comprobante: true`. `adjuntar_comprobante` pasa a `ESCRITURA_KAY`. Toda acción de escritura acepta `bandeja_ref` (id del mensaje cuya foto se usó): la deja usada en la bandeja.
 2026-12-03: **Dar de baja en la base lo que no tiene reemplazo** — `dar_de_baja_base {nodo?: materiales|mano_obra, claves,
 motivo, registrado_por}` (solo el dueño, con su sí): borra lo inventado o que ya no existe, con copia completa en el historial
 (recuperable) junto con sus equivalencias y precios por proveedor. Una mano de obra que usa la receta de un material no se
