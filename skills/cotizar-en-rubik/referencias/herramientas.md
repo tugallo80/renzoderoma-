@@ -300,3 +300,9 @@ Dos cuentas separadas por trabajador y proyecto: el **contrato de mano de obra**
   envía desde su número o su correo. **Antes, confirmá con el dueño** (destino, mensaje y archivo) y pasá quién dijo que sí y
   qué dijo. Archivo solo `gs://rubik-bolivia-oficina/…`. Queda registrado y hay un límite de envíos por hora.
 
+## Comprobantes: bandeja de WhatsApp
+- Las fotos y PDF que el dueño le manda a Kay quedan en la **bandeja** (`recuperar_comprobantes` lote `bandeja_whatsapp`), ya leídas.
+- `registrar_compra`, `adjuntar_comprobante`, `modificar_licitacion` (registrar_pago), `registrar_fondo_rendicion` y
+  `registrar_gasto_rendicion` aceptan `comprobante_ref` (id del mensaje de WhatsApp o sha de la bandeja) en vez de `foto`:
+  nunca copies una foto en base64. El comprobante queda usado y no se pega dos veces (`reusar_comprobante: true` solo con el sí del dueño).
+- `aplicar_seguros` solo pega fotos en movimientos que ya existen; registrar algo nuevo es con `decidir`, uno por uno.

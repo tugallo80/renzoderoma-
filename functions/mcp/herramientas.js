@@ -1239,6 +1239,21 @@ HERRAMIENTAS.forEach((h) => {
     if (h.annotations) h.def.annotations = h.annotations;
 });
 
+// Comprobante por referencia (bandeja de WhatsApp, functions/recuperar/bandeja.js): toda herramienta que recibe una foto
+// acepta comprobante_ref (id del mensaje de WhatsApp o sha del archivo de la bandeja) en vez de mandar la foto entera.
+// Así la foto nunca pasa por el modelo. El archivo queda marcado como usado y no se pega dos veces.
+const CON_FOTO = new Set();
+HERRAMIENTAS.forEach((h) => {
+    const p = h.def.inputSchema && h.def.inputSchema.properties;
+    if (!p || !p.foto) return;
+    CON_FOTO.add(h.def.name);
+    p.comprobante_ref = { type: "string", maxLength: 200, description: "En vez de foto: el comprobante de la bandeja de WhatsApp (id del mensaje o sha). El servidor busca el archivo y lo pega: NUNCA copies la foto en base64." };
+    p.sin_comprobante = { type: "boolean", description: "true solo si el dueño dijo que este movimiento no tiene comprobante." };
+    p.reusar_comprobante = { type: "boolean", description: "true solo si el dueño confirma que el MISMO comprobante va también acá (ya está pegado en otro movimiento)." };
+});
+const BAN = require("../recuperar/bandeja");
+const RESULTADO_ID = (r) => (r && typeof r === "object" ? r.id || r.pago || r.gasto_id || (r.resultado && r.resultado.id) || null : null);
+
 function definiciones() {
     return HERRAMIENTAS.map((h) => ({ name: h.def.name, title: h.def.title, description: h.def.description, inputSchema: h.def.inputSchema, annotations: h.def.annotations }));
 }
@@ -1248,11 +1263,33 @@ async function llamar(almacen, uid, nombre, entrada) {
     const h = HERRAMIENTAS.find((x) => x.def.name === nombre);
     const txt = (t) => [{ type: "text", text: typeof t === "string" ? t : JSON.stringify(t) }];
     if (!h) return { content: txt(`No existe la herramienta ${nombre}.`), isError: true };
-    const e = entrada && typeof entrada === "object" && !Array.isArray(entrada) ? entrada : {};
+    let e = entrada && typeof entrada === "object" && !Array.isArray(entrada) ? entrada : {};
+    let usoBandeja = null;
+    if (CON_FOTO.has(nombre) && e.comprobante_ref) {
+        if (e.foto) return { content: txt("Pasá foto o comprobante_ref, no los dos."), isError: true };
+        try {
+            const alB = acotar(almacen, BAN.RUTAS);
+            const c = await BAN.resolver(alB, e.comprobante_ref);
+            if (c.aplicado && e.reusar_comprobante !== true) {
+                const d = c.aplicado.destino || c.aplicado;
+                return { content: txt(`Ese comprobante ya está pegado en otro movimiento (${JSON.stringify(d).slice(0, 300)}). Si de verdad va también acá, el dueño lo confirma y repetís con reusar_comprobante: true.`), isError: true };
+            }
+            e = Object.assign({}, e, { foto: { datos_base64: c.buf.toString("base64"), mime: c.mime } });
+            usoBandeja = { alB, sha: c.sha };
+        } catch (err) { return { content: txt(`Error: ${err.message}`), isError: true }; }
+    }
+    if (e.comprobante_ref !== undefined || e.sin_comprobante !== undefined || e.reusar_comprobante !== undefined) {
+        e = Object.assign({}, e); delete e.comprobante_ref; delete e.sin_comprobante; delete e.reusar_comprobante;
+    }
     const errores = AG.validar(h.def.inputSchema, e);
     if (errores.length) return { content: txt({ entrada_invalida: errores.slice(0, 10) }), isError: true };
     try {
         const r = await h.correr(almacen, uid, e);
+        if (usoBandeja && (!e.operacion || e.operacion === "registrar_pago")) {
+            const base = { via: nombre, operacion: e.operacion || undefined, cid: e.cid || undefined, pid: e.pid || undefined, lid: e.lid || undefined,
+                id: RESULTADO_ID(r) || e.id || undefined, worker_id: e.worker_id || undefined };
+            await BAN.marcarUsado(usoBandeja.alB, usoBandeja.sha, JSON.parse(JSON.stringify(base))).catch((err) => console.warn("[rubikMcp] bandeja: no se marcó usado", err.message));
+        }
         // Bloques MCP ya armados (texto + imagen): salen tal cual. Solo los usan las herramientas de imágenes.
         if (r && Array.isArray(r.__contenido)) return { content: r.__contenido };
         let t = JSON.stringify(r);

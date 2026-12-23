@@ -16,6 +16,9 @@
  */
 
 const { onRequest } = require("firebase-functions/v2/https");
+const { defineSecret } = require("firebase-functions/params");
+// La bandeja de comprobantes lee cada foto con la IA (mismo lector y misma clave que Recuperar comprobantes).
+const ANTHROPIC_API_KEY = defineSecret("ANTHROPIC_API_KEY");
 const { OAuth2Client, GoogleAuth } = require("google-auth-library");
 
 // Cuenta con la que corren las Cloud Functions de Kay (compute por defecto de Gen2).
@@ -93,7 +96,10 @@ async function conector() {
     return contextoConector;
 }
 // Escritura (docs/sesiones/08-operaciones-kay.md): solo estas, con registrado_por; Kay pide el sí del dueño antes de cada una.
-const ESCRITURA_KAY = new Set(["modificar_licitacion", "crear_licitacion", "cambiar_estado_proyecto", "cambiar_monto_cierre", "registrar_trabajador", "editar_trabajador", "crear_cliente"]);
+// adjuntar_comprobante (23/12): pegar la foto que faltaba (compra, pago o rendición) con comprobante_ref de la bandeja.
+const ESCRITURA_KAY = new Set(["modificar_licitacion", "crear_licitacion", "cambiar_estado_proyecto", "cambiar_monto_cierre", "registrar_trabajador", "editar_trabajador", "crear_cliente", "adjuntar_comprobante"]);
+/** Movimientos de plata por el conector: desde WhatsApp van con su comprobante (comprobante_ref) o con sin_comprobante: true. */
+const esPagoSinComprobante = (nombre, a) => nombre === "modificar_licitacion" && a.operacion === "registrar_pago" && !a.comprobante_ref && !a.foto && a.sin_comprobante !== true;
 const esEscritura = (d) => d && ESCRITURA_KAY.has(d.name) && d.annotations && d.annotations.readOnlyHint === false;
 const permitida = (d) => d && !HERRAMIENTAS_EXCLUIDAS.has(d.name) && d.annotations && (d.annotations.readOnlyHint === true || esEscritura(d));
 
@@ -117,6 +123,7 @@ async function usarConector(params) {
         if (!rp || !rp.rol || !rp.nombre) return { error: true, texto: "Falta registrado_por {rol, nombre, telefono} para modificar." };
         args.registrado_por = { rol: String(rp.rol), nombre: String(rp.nombre), telefono: rp.telefono ? String(rp.telefono) : undefined, via: "whatsapp" };
         console.log(`[kayApi] usar_conector ${nombre} ${args.operacion || ""} por ${args.registrado_por.rol}`);
+        if (esPagoSinComprobante(nombre, args)) return { error: true, texto: "Falta el comprobante del pago: pasá comprobante (la etiqueta de la foto que mandó el dueño). Si el dueño dice que no hay comprobante, repetí con sin_comprobante: true." };
     }
     const r = await H.llamar(almacen, uid, nombre, args);
     const contenido = Array.isArray(r.content) ? r.content : [];
@@ -433,6 +440,35 @@ async function envios(accion, params) {
     }
 }
 
+// ── Bandeja de comprobantes de WhatsApp (functions/recuperar/bandeja.js) ──
+function depsBandeja(quien) {
+    const { lectorClaude, proponerClaude } = require("./recuperar/lector");
+    return { leer: lectorClaude(ANTHROPIC_API_KEY.value()), proponer: proponerClaude(ANTHROPIC_API_KEY.value()), modulos: require("./recuperar").modulosPara(quien) };
+}
+const QUIEN_BANDEJA = { uid: null, rol: "dueño", nombre: "Kay (WhatsApp)", via: "whatsapp" };
+async function bandeja(accion, params) {
+    const admin = require("firebase-admin");
+    const { crearAlmacen } = require("./agente/almacen");
+    const Rec = require("./recuperar/api");
+    const B = require("./recuperar/bandeja");
+    const al = crearAlmacen(admin, B.RUTAS, Rec.ARCHIVOS);
+    try {
+        if (accion === "guardar") return Object.assign({ error: false }, await B.guardar(al, params || {}, QUIEN_BANDEJA, depsBandeja(QUIEN_BANDEJA)));
+        return Object.assign({ error: false }, await B.barrer(al, QUIEN_BANDEJA, depsBandeja(QUIEN_BANDEJA), { forzar: params && params.forzar === true }));
+    } catch (e) {
+        if (e.status) return { error: true, texto: e.message };
+        console.error("[kayApi] bandeja", accion, e);
+        return { error: true, texto: "No se pudo usar la bandeja de comprobantes." };
+    }
+}
+
+async function marcarBandeja(ref, uso) {
+    const admin = require("firebase-admin");
+    const { crearAlmacen } = require("./agente/almacen");
+    const B = require("./recuperar/bandeja");
+    return B.marcarPorRef(crearAlmacen(admin, B.RUTAS, []), ref, JSON.parse(JSON.stringify(uso)));
+}
+
 async function avisos(accion, params) {
     const A = require("./avisos");
     const admin = require("firebase-admin");
@@ -642,7 +678,23 @@ const ACCIONES = {
         descripcion: "Avisos de Rubik para el dueño que todavía no se le mandaron por WhatsApp { limite? } → { avisos: [{id, tipo, texto, datos, creado}], quedan }. "
             + "Tipos: rendicion_por_aprobar (datos: worker_id, nombre, gasto_id, monto, concepto, proyecto, cid, pid, con_recibo, con_factura). "
             + "Mandale el texto al dueño, y con su respuesta usá rendicion_aprobar / rendicion_rechazar (worker_id + id = gasto_id). Después, avisos_confirmar.",
-        ejecutar: async (p) => avisos("pendientes", p),
+        // Kay pide los avisos cada ~30 min: de paso se barre la bandeja (cada 3 h como mucho) y quedan los avisos de
+        // comprobantes que llevan más de 24 h sin movimiento.
+        ejecutar: async (p) => { await bandeja("barrer", {}).catch(() => null); return avisos("pendientes", p); },
+    },
+    bandeja_guardar: {
+        soloLectura: false,
+        descripcion: "Guarda en la bandeja de comprobantes de Rubik una foto o PDF que el dueño mandó por WhatsApp, APENAS LLEGA (lo hace el código de Kay, "
+            + "no el modelo) { ref (id del mensaje de WhatsApp), foto: {datos_base64, mime?}, archivo: {nombre?, fecha? AAAA-MM-DD, hora?, autor?, texto? (lo que escribió con la foto)} } "
+            + "→ { sha, lectura (monto, fecha, nro_transaccion, beneficiario…), pegado_en? (si ya había un movimiento con el mismo nro y monto, la pegó ahí), candidatos? }. "
+            + "Idempotente por ref. Después, cualquier herramienta que registra plata recibe comprobante_ref: ref en vez de la foto.",
+        ejecutar: async (p) => bandeja("guardar", p),
+    },
+    bandeja_barrer: {
+        soloLectura: false,
+        descripcion: "Pega los comprobantes de la bandeja que ahora coinciden exacto (nro de transacción o de factura + monto) con un movimiento sin foto y "
+            + "avisa los que llevan más de 24 h sin movimiento { forzar? } → { pegados, pendientes, avisados }. Nunca registra compras ni pagos.",
+        ejecutar: async (p) => bandeja("barrer", p),
     },
     envio_archivo: {
         soloLectura: true,
@@ -791,6 +843,7 @@ exports.kayApi = onRequest({
     invoker: [KAY_SA],
     timeoutSeconds: 120,   // pdf_documento baja y achica las fotos del ítem
     memory: "1GiB",
+    secrets: [ANTHROPIC_API_KEY],   // bandeja de comprobantes: lectura de cada foto
     cors: false,
 }, async (req, res) => {
     if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Método no permitido" });
@@ -801,7 +854,12 @@ exports.kayApi = onRequest({
     if (!def) return res.status(400).json({ ok: false, error: `Acción desconocida: ${accion}` });
 
     try {
-        const resultado = await def.ejecutar(params && typeof params === "object" ? params : {});
+        const p = params && typeof params === "object" ? Object.assign({}, params) : {};
+        // bandeja_ref: Kay pegó una foto de la bandeja por su cuenta (compra, rendición, cobro…) → queda usada en la bandeja
+        const bandejaRef = !def.soloLectura && accion !== "bandeja_guardar" && typeof p.bandeja_ref === "string" ? p.bandeja_ref : null;
+        delete p.bandeja_ref;
+        const resultado = await def.ejecutar(p);
+        if (bandejaRef && resultado && !resultado.error) await marcarBandeja(bandejaRef, { via: accion, id: resultado.id || null });
         console.log(`[kayApi] ${accion} ok`);
         return res.status(200).json({ ok: true, accion, resultado });
     } catch (e) {
