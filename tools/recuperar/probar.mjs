@@ -256,6 +256,55 @@ prueba('limpiarLectura: montos con coma, fechas malas y nro con letras', () => {
     assert.equal(R.limpiarLectura({ monto: 60.6 }).monto, 60.6);
 });
 
+prueba('bandeja de WhatsApp: guarda por ref, pega sola solo con nro + monto, barre lo que llega después y avisa a las 24 h una vez', async () => {
+    const B = require('../../functions/recuperar/bandeja.js');
+    const alm = crearAlmacenMemoria(datos(), TODAS.concat(B.RUTAS, [/^avisos_kay(\/|$)/]), ARCH);
+    let lecturas = 0;
+    const deps = {
+        leer: async (buf) => { lecturas++; const k = buf.toString().slice(4); if (!(k in LECT)) throw new Error('ilegible'); return LECT[k]; },
+        modulos: { compras: (b) => Compras.atender(alm, b, DUENO), licitaciones: (b) => Lic.atender(alm, b, DUENO), rendiciones: (b) => Rend.atender(alm, b, DUENO) },
+    };
+    const arch = { nombre: 'foto-whatsapp.jpg', fecha: '2026-12-11', texto: 'para el stand' };
+    // nro de transacción + monto → se pega sola en la compra
+    const a = await B.guardar(alm, { ref: 'wamid.A', foto: foto('a'), archivo: arch }, DUENO, deps);
+    assert.deepEqual(a.pegado_en.destino, { tipo: 'compra', id: 'c1' });
+    assert.ok(alm.datos.compras.c1.comprobante, 'la compra tiene la foto');
+    // mismo mensaje otra vez: no se vuelve a leer ni a pegar
+    const a2 = await B.guardar(alm, { ref: 'wamid.A', foto: foto('a'), archivo: arch }, DUENO, deps);
+    assert.equal(a2.repetida, true); assert.ok(a2.ya_pegado); assert.equal(lecturas, 1);
+    // mismo nombre de archivo, otro mensaje: NO se junta con la anterior
+    const b = await B.guardar(alm, { ref: 'wamid.B', foto: foto('b'), archivo: arch }, DUENO, deps);
+    assert.notEqual(b.sha, a.sha); assert.equal(b.pegado_en, undefined, 'solo monto (dos compras de 180): no se pega');
+    assert.ok(b.candidatos.length >= 2);
+    // el pago de la licitación con su nro
+    const c = await B.guardar(alm, { ref: 'wamid.C', foto: foto('c'), archivo: arch }, DUENO, deps);
+    assert.equal(c.pegado_en.destino.tipo, 'pago');
+    // llega primero la factura, después se registra la compra: el barrido la pega
+    const e = await B.guardar(alm, { ref: 'wamid.E', foto: foto('e'), archivo: arch }, DUENO, deps);
+    assert.equal(e.pegado_en, undefined);
+    alm.datos.compras.c9 = { fecha: '2026-12-12', total: 77, proveedor_nombre: 'Nadie', estado: 'registrada', mes: '2026-12', factura: { nro: '1', nit: '998877' }, comprobante: null };
+    const r1 = await B.barrer(alm, DUENO, deps, { forzar: true });
+    assert.deepEqual(r1.pegados.map((x) => x.en.destino), [{ tipo: 'compra', id: 'c9' }]);
+    assert.equal(r1.avisados, 0, 'menos de 24 h: no avisa');
+    assert.equal((await B.barrer(alm, DUENO, deps)).reciente, true, 'cada 3 h como mucho');
+    // 25 h después: avisa la de 180 que sigue sin movimiento, una sola vez
+    alm.avanzar(25 * 3600 * 1000);
+    const r2 = await B.barrer(alm, DUENO, deps);
+    assert.equal(r2.avisados, 1); assert.equal(r2.pendientes, 1);
+    const av = Object.values(alm.datos.avisos_kay);
+    assert.equal(av.length, 1); assert.equal(av[0].tipo, 'comprobantes_sin_movimiento'); assert.match(av[0].texto, /Bs 180/);
+    alm.avanzar(4 * 3600 * 1000);
+    assert.equal((await B.barrer(alm, DUENO, deps)).avisados, 0);
+    // resolver por ref o por sha; marcar usado
+    const x = await B.resolver(alm, 'wamid.B');
+    assert.equal(x.sha, b.sha); assert.ok(x.buf.length);
+    assert.equal((await B.resolver(alm, b.sha)).sha, b.sha);
+    await assert.rejects(B.resolver(alm, 'wamid.NO'), /No encontré/);
+    await B.marcarUsado(alm, b.sha, { via: 'modificar_licitacion', id: 'pgX' });
+    assert.equal((await B.resolver(alm, 'wamid.B')).aplicado.via, 'modificar_licitacion');
+    assert.equal((await B.barrer(alm, DUENO, deps, { forzar: true })).pendientes, 0, 'usado: ya no es pendiente');
+});
+
 let fallas = 0;
 for (const [n, fn] of pruebas) {
     try { await fn(); console.log('✔', n); } catch (e) { fallas++; console.log('✘', n, '\n ', e.stack || e.message); }

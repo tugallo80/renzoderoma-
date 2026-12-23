@@ -1906,6 +1906,34 @@ prueba('pagos de licitación con foto: registrar_pago con foto y adjuntar_compro
     assert.match((await llamar(ent, 'adjuntar_comprobante', { tipo: 'compra', foto: { datos_base64: jpg } })).texto, /Falta el id/);
 });
 
+prueba('comprobante_ref: la foto sale de la bandeja de WhatsApp (sin base64 en el modelo), queda usada y no se pega dos veces', async () => {
+    const ent = crearEntorno();
+    const P = { cid: 'cliDemo', pid: 'proyDemo' };
+    const D = ent.almacen.datos;
+    const RP = { rol: 'dueño', nombre: 'Renzo' };
+    const B = require('../../functions/recuperar/bandeja.js');
+    D.personal = { Datecolor: { nombre: 'Datecolor Industria Gráfica', tipo: 'graficos' } };
+    const jpg = (await require('../../functions/node_modules/sharp')({ create: { width: 20, height: 20, channels: 3, background: '#fff' } }).jpeg().toBuffer()).toString('base64');
+    const alB = acotar(ent.almacen, B.RUTAS);
+    const deps = { leer: async () => ({ tipo: 'qr', monto: 500, fecha: '2026-12-22', nro_transaccion: '483168940', beneficiario: 'Juan Jesus Morales Arredondo' }), modulos: {} };
+    const g = await B.guardar(alB, { ref: 'wamid.cal1', foto: { datos_base64: jpg }, archivo: { nombre: 'foto.jpg', fecha: '2026-12-22' } }, { rol: 'dueño' }, deps);
+    assert.ok(g.sha && !g.pegado_en, 'todavía no hay pago: queda en la bandeja');
+    const c = await ok(ent, 'crear_licitacion', { ...P, worker_id: 'Datecolor', tipo: 'grafico', estado: 'aprobado', alcance: [{ descripcion: 'Caja madre', monto: 1200 }], idempotencia: 'wamid.cal2', registrado_por: RP });
+    const def = H.definiciones().find((d) => d.name === 'modificar_licitacion');
+    assert.ok(def.inputSchema.properties.comprobante_ref && def.inputSchema.properties.sin_comprobante);
+    const p = await ok(ent, 'modificar_licitacion', { ...P, lid: c.lid, operacion: 'registrar_pago', monto: 500, nro: '483168940', pagado_con: { medio: 'qr' }, comprobante_ref: 'wamid.cal1', idempotencia: 'wamid.cal3', registrado_por: RP });
+    assert.match(p.comprobante, /^https:\/\/firebasestorage/, 'el pago quedó con la foto de la bandeja');
+    const usado = (await B.resolver(alB, g.sha)).aplicado;
+    assert.equal(usado.via, 'modificar_licitacion'); assert.equal(usado.lid, c.lid);
+    // la misma foto en otro movimiento: bloquea (salvo reusar_comprobante)
+    assert.match((await llamar(ent, 'registrar_compra', { ...P, proveedor: 'X', fecha: '2026-12-22', total: 500, medio_pago: 'qr', comprobante_ref: 'wamid.cal1' })).texto, /ya está pegado/);
+    assert.match((await llamar(ent, 'registrar_compra', { ...P, proveedor: 'X', fecha: '2026-12-22', total: 500, medio_pago: 'qr', comprobante_ref: 'wamid.no-existe' })).texto, /No encontré el comprobante/);
+    assert.match((await llamar(ent, 'registrar_compra', { ...P, proveedor: 'X', total: 1, comprobante_ref: 'wamid.cal1', foto: { datos_base64: jpg } })).texto, /no los dos/);
+    // kayApi: un pago por WhatsApp sin comprobante se rechaza salvo sin_comprobante
+    const kay = (await import('node:fs')).readFileSync(new URL('../../functions/kay-api.js', import.meta.url), 'utf8');
+    assert.match(kay, /esPagoSinComprobante/); assert.match(kay, /ESCRITURA_KAY = new Set\(\[[^\]]*"adjuntar_comprobante"/); assert.match(kay, /bandeja_guardar/);
+});
+
 prueba('estado_cuenta_contratista: por proyecto contratado/pagado/saldo, pagos con medio/nro/comprobante, filtros y PDF de Tesorería; solo lectura', async () => {
     const ent = crearEntorno();
     const D = ent.almacen.datos;

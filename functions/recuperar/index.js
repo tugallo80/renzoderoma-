@@ -40,4 +40,4 @@ function crearApi({ requireAuth, applyCors, ANTHROPIC_API_KEY }) {
     });
 }
 
-module.exports = { crearApi, servicio };
+module.exports = { crearApi, servicio, modulosPara };

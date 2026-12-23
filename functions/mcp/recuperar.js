@@ -41,8 +41,8 @@ module.exports = function crear({ falla, acotar }) {
             description: "Las fotos de comprobantes de un chat de WhatsApp que el dueño subió en la app (pantalla Recuperar comprobantes), ya leídas y cruzadas "
                 + "con compras, pagos de mano de obra y rendiciones. accion: "
                 + "\"ver\" (sin lote: los lotes; con lote: resumen y los archivos de un grupo — pendientes = con dudas + no cargados —, con contexto: true trae proyectos y licitaciones para decidir); "
-                + "\"aplicar_seguros\" (pega las fotos de coincidencia segura y las propuestas ya guardadas; de a 25, repetir hasta quedan: 0); "
-                + "\"decidir\" (decisiones: [{sha, accion: pegar {destino de un candidato} | ya_estaba {destino} | registrar_compra {cid, pid | categoria, proveedor, nota} | "
+                + "\"aplicar_seguros\" (SOLO pega fotos de coincidencia segura en movimientos que ya existen y no tienen foto; nunca registra compras ni pagos; de a 25, repetir hasta quedan: 0); "
+                + "Lotes: los chats subidos en la app y \"bandeja_whatsapp\" (lo que el dueño le manda a Kay, se guarda solo). \"decidir\" (decisiones: [{sha, accion: pegar {destino de un candidato} | ya_estaba {destino} | registrar_compra {cid, pid | categoria, proveedor, nota} | "
                 + "registrar_pago {cid, pid, lid, concepto} | descartar}], hasta 25). Escribe en la app: solo con el sí del dueño. Ante la duda, no decidas: "
                 + "dejalo para el dueño. No pisa fotos que ya estén ni duplica compras o pagos.",
             inputSchema: { type: "object", properties: {
@@ -93,8 +93,8 @@ module.exports = function crear({ falla, acotar }) {
                 const v = await api({ accion: "ver", lote: e.lote });
                 const tareas = [];
                 v.archivos.forEach((a) => {
-                    if (esSegura(a)) tareas.push({ a, b: { accion: "aplicar", lote: e.lote, sha: a.sha, destino: a.candidatos[0].destino } });
-                    else if (a.estado === "leido" && a.propuesta && a.propuesta.accion !== "nada") tareas.push({ a, b: { accion: "ejecutar", lote: e.lote, sha: a.sha } });
+                    // solo pegar (23/12): registrar una compra o un pago nuevo es una decisión del dueño, una por una (decidir)
+                    if (esSegura(a) && !a.candidatos[0].tiene_foto) tareas.push({ a, b: { accion: "aplicar", lote: e.lote, sha: a.sha, destino: a.candidatos[0].destino } });
                 });
                 const hechos = [], errores = [];
                 for (const t of tareas.slice(0, MAX_POR_LLAMADA)) {
