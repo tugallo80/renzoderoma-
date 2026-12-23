@@ -1,0 +1,1 @@
+{ "name": "fotos-a-storage", "private": true, "description": "Pasa las fotos base64 de /proyectos a Storage (lo corre el dueño). Ver LEEME.md.", "scripts": { "test": "node probar.js", "dry-run": "node migrar.js --dry-run" }, "dependencies": { "firebase-admin": "^12.0.0" } }

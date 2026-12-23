@@ -7,6 +7,8 @@
     <script src="https://unpkg.com/@phosphor-icons/web" defer></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-database-compat.js"></script>
+    <script src="/js/fotos-storage.js?v=1"></script>
+    <script src="/js/proyectos-liviano.js?v=1"></script>
     <script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-auth-compat.js"></script>
     <script>
         window._rubikFirebaseConfig = window._rubikFirebaseConfig || {
@@ -167,10 +169,10 @@
                     document.getElementById('u-name').innerText = userName;
                 }
             });
-            db.ref('proyectos').once('value').then(pSnap => {
-                if(pSnap.exists()) { pSnap.forEach(c => c.forEach(p => pidToCidMap[p.key] = c.key)); }
-                iniciarEscuchaSolicitudes();
-            });
+            // Solo las claves (js/proyectos-liviano.js), no el contenido de los proyectos
+            RubikProyectos.claves().then(ks => {
+                Object.keys(ks).forEach(cid => ks[cid].forEach(pid => { pidToCidMap[pid] = cid; }));
+            }).catch(() => {}).then(iniciarEscuchaSolicitudes);
         }).catch(err => {
             document.getElementById('u-name').innerText = "Error de conexión";
             console.error('Auth error:', err);
